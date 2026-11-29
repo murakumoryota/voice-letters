@@ -414,6 +414,8 @@ audio{width:100%;margin-top:12px}
   <div class="form"><div class="row" style="margin-bottom:14px"><input id="sWho" maxlength="20" aria-label="差出人の名前"></div>
    <label class="chk"><input type="checkbox" id="sWhoAll" checked> これまでの手紙の差出人もまとめて変える</label>
    <button class="btn full" id="sWhoSave" style="margin-top:16px">差出人を変える</button></div>
+  <div><h2>カレンダーに入れる</h2><p class="sub">毎年の誕生日に、声の手紙を録る日の予定を入れます。</p></div>
+  <div class="form" id="calForm" style="display:grid;gap:10px"></div>
   <div id="invHead" hidden><h2>家族を招待</h2><p class="sub">パパとママで、同じ子どもへの手紙を一緒に貯められます。お互いの声は聴けません。</p></div>
   <div class="form" id="invForm" hidden><div class="row"><label for="invMail">招待する人のGmail</label><input type="email" id="invMail" autocomplete="off" inputmode="email" placeholder="example@gmail.com"></div>
    <p class="err" id="invErr"></p><button class="btn full" id="invBtn">招待する</button><div id="invOut"></div></div>
@@ -698,8 +700,9 @@ $('#startBtn').addEventListener('click',async()=>{
  if(!S.birthday&&!$('#nm').value.trim()){err.textContent='名前を入れてください';return}
  if(!S.birthday&&!$('#bd').value){err.textContent='誕生日を入れてください';return}
  if(!pick){err.textContent='パパかママを選んでください';return}
+ const firstSetup=!S.birthday;
  try{if(!S.birthday){$('#startBtn').textContent='登録しています…';S=await call('setSettings',{birthday:$('#bd').value,name:$('#nm').value.trim()})}
-  role=pick;store.set('vl-role',role);kind=pick==='ママ'?'mama':'papa';store.set('vl-kind',kind);if(WEB)W.saveWho();route()}catch(e){err.textContent=e.message||String(e);$('#startBtn').textContent='はじめる'}
+  role=pick;store.set('vl-role',role);kind=pick==='ママ'?'mama':'papa';store.set('vl-kind',kind);if(WEB)W.saveWho();route();if(firstSetup)calSheet()}catch(e){err.textContent=e.message||String(e);$('#startBtn').textContent='はじめる'}
 });
 
 /* ---- 設定 ---- */
@@ -707,6 +710,7 @@ function fillSettings(){
  $('#sBd').value=S.birthday;$('#sName').value=S.name||'';
  $('#sTz').innerHTML=TZS.concat(TZS.some(t=>t[0]===S.tz)?[]:[[S.tz,S.tz]]).map(([v,l])=>`<option value="${v}" ${v===S.tz?'selected':''}>${l}</option>`).join('');
  $('#sWho').value=role||'';$('#sErr').textContent='';
+ if(S.birthday)$('#calForm').innerHTML=calBtns();
  if(!LIVE){$('#invHead').hidden=$('#invForm').hidden=false;if(S.joined)$('#invForm').innerHTML='<p class="sub" style="margin:0">家族の手紙帳につながっています。</p>'}
 }
 $('#sSave').addEventListener('click',async()=>{
@@ -784,6 +788,25 @@ function sendSheet(){
 /* ---- シート ---- */
 const ov=$('#ov'),sheet=$('#sheet');
 let onHide=null;
+/* ---- 毎年の誕生日をカレンダーに入れる（許可は取らない。入力済みの予定を開いて、本人が保存する） ---- */
+function calInfo(){
+ const[by,bm,bd]=S.birthday.split('-').map(Number),t=parts(new Date()),p=n=>String(n).padStart(2,'0');
+ let y=t.year;if(bm<t.month||(bm===t.month&&bd<t.day))y++;                 /* 次の誕生日から */
+ if(y>by+S.openAge)y=by+S.openAge;
+ const nx=new Date(Date.UTC(y,bm-1,bd+1)),d1=`${y}${p(bm)}${p(bd)}`,d2=`${nx.getUTCFullYear()}${p(nx.getUTCMonth()+1)}${p(nx.getUTCDate())}`;
+ const rule=`RRULE:FREQ=YEARLY;UNTIL=${by+S.openAge}${p(bm)}${p(bd)}`;        /* 18歳の誕生日まで、毎年 */
+ const title=`${toName(S.name)}の誕生日｜声の手紙を録る日`,url=WEB?location.origin+location.pathname:'',note=`今年の想いを、声の手紙に。${url?'\n'+url:''}`;
+ const g='https://calendar.google.com/calendar/render?action=TEMPLATE&text='+encodeURIComponent(title)+`&dates=${d1}/${d2}&recur=`+encodeURIComponent(rule)+'&details='+encodeURIComponent(note);
+ const x=v=>String(v).replace(/([\\;,])/g,'\\$1').replace(/\n/g,'\\n');
+ const ics=['BEGIN:VCALENDAR','VERSION:2.0','PRODID:-//Voice Letters//JA','CALSCALE:GREGORIAN','BEGIN:VEVENT',`UID:voice-letters-${S.birthday}@voice-letters`,`DTSTAMP:${new Date().toISOString().replace(/[-:]|\.\d+/g,'')}`,
+  `DTSTART;VALUE=DATE:${d1}`,`DTEND;VALUE=DATE:${d2}`,rule,`SUMMARY:${x(title)}`,`DESCRIPTION:${x(note)}`,'TRANSP:TRANSPARENT',
+  'BEGIN:VALARM','ACTION:DISPLAY',`DESCRIPTION:${x(title)}`,'TRIGGER:-P7D','END:VALARM',
+  'BEGIN:VALARM','ACTION:DISPLAY',`DESCRIPTION:${x(title)}`,'TRIGGER:PT9H','END:VALARM','END:VEVENT','END:VCALENDAR'].join('\r\n');
+ return{g,ics:'data:text/calendar;charset=utf-8,'+encodeURIComponent(ics)}}
+const calBtns=()=>{const c=calInfo(),ios=/iPhone|iPad|iPod/.test(navigator.userAgent);
+ return `<a class="btn full" href="${esc(c.g)}" target="_blank" rel="noopener" style="text-decoration:none;text-align:center">Googleカレンダーに入れる</a><a class="btn ghost full" href="${c.ics}" ${ios?'':'download="voice-letters.ics"'} style="text-decoration:none;text-align:center">iPhoneのカレンダーに入れる</a>`};
+function calSheet(){show(`<h3>誕生日を、<br>カレンダーに入れますか？</h3><p class="sub">${S.openAge}歳まで毎年、誕生日に「声の手紙を録る日」の予定が入ります。開いた画面で「保存」を押すと完了です。</p><div style="display:grid;gap:10px;margin-top:20px">${calBtns()}<button class="linkbtn" id="calNo" style="justify-self:center;margin-top:4px">あとで</button></div>`);
+ $('#calNo').addEventListener('click',hide)}
 function show(html){sheet.innerHTML=html;ov.hidden=false;document.body.style.overflow='hidden'}
 function hide(){if(F&&sheet.contains(F)){stopRec(true);compose($('#form'),targetAge())}sheet.querySelectorAll('audio').forEach(a=>a.pause());ov.hidden=true;sheet.innerHTML='';document.body.style.overflow='';if(onHide){const f=onHide;onHide=null;f()}}
 $('#close').addEventListener('click',hide);
