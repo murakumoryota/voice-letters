@@ -419,6 +419,8 @@ audio{width:100%;margin-top:12px}
   <div id="invHead" hidden><h2>家族を招待</h2><p class="sub">パパとママで、同じ子どもへの手紙を一緒に貯められます。お互いの声は聴けません。</p></div>
   <div class="form" id="invForm" hidden><div class="row"><label for="invMail">招待する人のGmail</label><input type="email" id="invMail" autocomplete="off" inputmode="email" placeholder="example@gmail.com"></div>
    <p class="err" id="invErr"></p><button class="btn full" id="invBtn">招待する</button><div id="invOut"></div></div>
+  <div id="whHead" hidden><h2>保存先</h2><p class="sub">声は、ログインしているGoogleアカウントのドライブに入っています。</p></div>
+  <div class="form" id="whForm" hidden style="display:grid;gap:10px"></div>
   <div><h2>受け取る側の画面</h2><p class="sub">送付したリンクを開くと、この画面が出ます。</p></div>
   <div class="form"><button class="btn ghost full" id="sPreview">受け取る側の画面を見る</button></div>
 </div></div></section>
@@ -525,8 +527,11 @@ const D={st:{name:'',birthday:'',tz:'Asia/Tokyo',openAge:18,openAt:null,phrase:'
  giftOpen(k,id){const l=demo.find(x=>x.id===id);return{id,age:l.age,author:l.author,createdAt:l.createdAt,voice:l.voice,photo:l.photo,sample:!l.voice}}};
 /* ---- 共有版（GitHub Pages）：ログインした人のGoogleドライブに保存 ---- */
 const WEB=!LIVE&&/github\.io$/.test(location.hostname);
-const CFG={cid:'737250624512-4k1i10879qjoo0uut3695964hbhji1h1.apps.googleusercontent.com',key:'AIzaSyCEroLkaWBDEzafTIzfc0S3sMcZCn5_-r8',scope:'https://www.googleapis.com/auth/drive.file',folder:'Voice Letters（18歳まで開けない）'};
+const CFG={cid:'737250624512-4k1i10879qjoo0uut3695964hbhji1h1.apps.googleusercontent.com',key:'AIzaSyCEroLkaWBDEzafTIzfc0S3sMcZCn5_-r8',scope:'https://www.googleapis.com/auth/drive.file',folder:'本番：Voice Letters（18歳まで開けない）'};
 const GA='https://www.googleapis.com/';
+/* 使った件数だけを数える（名前・メール・声は送らない）。送り先はRyoのApps Script */
+const COUNT_URL='https://script.google.com/macros/s/AKfycbwY5yzVrF-2JC59wVJtxyE7jfMly2zmBpFqjPa8rBH3lOvLSE8ER5LlZiErDr8ao17D4w/exec';
+const ping=t=>{if(!WEB||!COUNT_URL)return;try{fetch(COUNT_URL,{method:'POST',mode:'no-cors',keepalive:true,headers:{'Content-Type':'text/plain'},body:'t='+t}).catch(()=>{})}catch(e){}};
 const tzOff=(t,tz)=>{const p={};new Intl.DateTimeFormat('en-US',{timeZone:tz,hourCycle:'h23',year:'numeric',month:'numeric',day:'numeric',hour:'numeric',minute:'numeric',second:'numeric'}).formatToParts(new Date(t)).forEach(x=>{if(x.type!=='literal')p[x.type]=+x.value});return Date.UTC(p.year,p.month-1,p.day,p.hour,p.minute,p.second)-t};
 const W={tok:'',fid:'',iid:'',joined:false,pub:null,urls:{},
  async api(path,opt={}){
@@ -539,9 +544,10 @@ const W={tok:'',fid:'',iid:'',joined:false,pub:null,urls:{},
  upload(meta,blob){const fd=new FormData();fd.append('metadata',new Blob([JSON.stringify(meta)],{type:'application/json'}));fd.append('file',blob);
   return this.api('upload/drive/v3/files?uploadType=multipart&fields=id',{method:'POST',body:fd})},
  async init(join){
-  const a=await this.list("mimeType='application/vnd.google-apps.folder' and appProperties has { key='vl' and value='root' } and trashed=false",'id,appProperties');
+  const a=await this.list("mimeType='application/vnd.google-apps.folder' and appProperties has { key='vl' and value='root' } and trashed=false",'id,name,appProperties');
   const root=a[0]||await this.json('drive/v3/files?fields=id,appProperties','POST',{name:CFG.folder,mimeType:'application/vnd.google-apps.folder',appProperties:{vl:'root'}});
   this.fid=root.id;this.joined=false;
+  if(root.name&&root.name!==CFG.folder)this.json('drive/v3/files/'+this.fid,'PATCH',{name:CFG.folder}).catch(()=>{});   /* 前の名前のフォルダは、今の名前にそろえる */
   /* パパかママか・差出人の名前は、Googleアカウント側（自分のフォルダ）に覚えておく。機種変更しても選び直さなくていい */
   {const ap=root.appProperties||{};
    if(ap.who){role=ap.who;store.set('vl-role',role);if(ap.kind){kind=ap.kind;store.set('vl-kind',kind)}}
@@ -551,7 +557,9 @@ const W={tok:'',fid:'',iid:'',joined:false,pub:null,urls:{},
   const idx=join||(root.appProperties||{}).idx;
   if(idx){let ok=false;try{await this.api('drive/v3/files/'+idx+'?fields=id');ok=true}catch(e){if(!this.tok)throw e;if(join)throw new Error('手紙帳を開けませんでした。招待された本人のアカウントでログインしているか確認してください。')}
    if(ok){if(join)await this.json('drive/v3/files/'+this.fid,'PATCH',{appProperties:{idx:join}});this.iid=idx;this.joined=true;return}}
-  this.iid=own[0]?own[0].id:(await this.upload({name:'きみへのvoice letter',parents:[this.fid],mimeType:'application/json',appProperties:{vl:'index'}},new Blob([JSON.stringify({root:this.fid})],{type:'application/json'}))).id},
+  this.iid=own[0]?own[0].id:(await this.upload({name:'きみへのvoice letter',parents:[this.fid],mimeType:'application/json',appProperties:{vl:'index'}},new Blob([JSON.stringify({root:this.fid})],{type:'application/json'}))).id;
+  /* 始めた家族として1回だけ数える（一覧表に印を残して、二重に数えない） */
+  if(!this.joined){const d=await this.load();if(!d.cs){d.cs=new Date().toISOString();await this.save(d);ping('start')}}},
  async load(){const r=await this.api('drive/v3/files/'+this.iid+'?alt=media',{raw:true});let d={};try{d=JSON.parse(await r.text()||'{}')}catch(e){}d.letters=d.letters||[];d.shared=d.shared||{};if(!d.root&&!this.joined)d.root=this.fid;return d},
  save(d){return this.api('upload/drive/v3/files/'+this.iid+'?uploadType=media',{method:'PATCH',headers:{'Content-Type':'application/json'},body:JSON.stringify(d,null,1)})},
  meta:l=>({id:l.id,age:l.age,author:l.author,kind:l.kind||'',createdAt:l.createdAt,seconds:l.seconds||0,hasVoice:!!l.voiceId,hasPhoto:!!l.photoId}),
@@ -565,6 +573,13 @@ const W={tok:'',fid:'',iid:'',joined:false,pub:null,urls:{},
  async media(id,pub){if(this.urls[id])return this.urls[id];
   const r=pub?await fetch(GA+'drive/v3/files/'+id+'?alt=media&key='+CFG.key):await this.api('drive/v3/files/'+id+'?alt=media',{raw:true});
   if(!r.ok)throw new Error('声を読み込めませんでした');return this.urls[id]=URL.createObjectURL(await r.blob())},
+ /* 保存先（どのアカウントの、どのフォルダか）と、声のファイルが本当に残っているかの確認 */
+ async where(){let mail='';try{mail=((await this.api('drive/v3/about?fields='+encodeURIComponent('user(emailAddress)'))).user||{}).emailAddress||''}catch(e){}
+  return{mail,folder:CFG.folder,url:'https://drive.google.com/drive/folders/'+this.fid}},
+ async verify(){const d=await this.load(),mine=d.letters.filter(l=>this.mine(l,d)),bad=[];
+  for(const l of mine){let ok=false;try{const f=await this.api('drive/v3/files/'+l.voiceId+'?fields=id,size,trashed');ok=!f.trashed&&+f.size>0}catch(e){if(!this.tok)throw e}
+   if(!ok)bad.push(l.age)}
+  return{total:mine.length,others:d.letters.length-mine.length,bad}},
  saveWho(){return this.json('drive/v3/files/'+this.fid,'PATCH',{appProperties:{who:role||'',kind:kind||''}}).catch(()=>{})},
  async title(d){if(this.joined)return;try{await this.json('drive/v3/files/'+this.iid,'PATCH',{name:(d.name||'きみ')+'へのvoice letter',appProperties:{vl:'index'}})}catch(e){}},
  async getState(){return this.st(await this.load())},
@@ -577,7 +592,7 @@ const W={tok:'',fid:'',iid:'',joined:false,pub:null,urls:{},
  async markSent(){const pub={type:'anyone',role:'reader'};
   await this.json('drive/v3/files/'+this.fid+'/permissions','POST',pub);
   try{await this.json('drive/v3/files/'+this.iid+'/permissions','POST',pub)}catch(e){if(!this.joined)throw e}
-  const d=await this.load();d.shared[this.fid]=new Date().toISOString();d.sentAt=d.sentAt||d.shared[this.fid];await this.save(d);return this.st(d)},
+  const d=await this.load(),first=!d.shared[this.fid];d.shared[this.fid]=new Date().toISOString();d.sentAt=d.sentAt||d.shared[this.fid];await this.save(d);if(first)ping('sent');return this.st(d)},
  async invite(m){m=String(m||'').trim();if(!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(m))throw new Error('メールアドレスを確認してください');
   if(this.joined)throw new Error('招待は、最初に始めた人のスマホから行ってください');
   await this.title(await this.load());
@@ -589,7 +604,10 @@ const W={tok:'',fid:'',iid:'',joined:false,pub:null,urls:{},
   const l={id:(crypto.randomUUID?crypto.randomUUID():'l'+Date.now()+Math.random().toString(36).slice(2)),age,author,seconds:Number(p.seconds)||0,createdAt:new Date().toISOString(),folderId:sub,root:this.fid,kind:p.kind==='mama'||p.kind==='papa'?p.kind:''};
   if(p.voice)l.voiceId=await this.put(p.voice,'voice',sub);
   if(p.photo)l.photoId=await this.put(p.photo,'photo',sub);
-  const d2=await this.load();d2.letters.push(l);await this.save(d2);return this.st(d2)},
+  const d2=await this.load();d2.letters.push(l);
+  /* 2年目：家族の手紙が、300日以上あけて入っていたら1回だけ数える */
+  const ts=d2.letters.map(x=>+new Date(x.createdAt)),y2=!d2.c2&&Math.max(...ts)-Math.min(...ts)>=300*864e5;if(y2)d2.c2=new Date().toISOString();
+  await this.save(d2);ping('seal');if(y2)ping('year2');return this.st(d2)},
  async replaceVoice(id,p){let d=await this.load(),l=d.letters.find(x=>x.id===id);if(!l)throw new Error('手紙が見つかりません');if(!this.mine(l,d))throw new Error('録り直せるのは、入れた本人だけです');
   const old=l.voiceId,nid=await this.put(p.voice,'voice',l.folderId);
   d=await this.load();l=d.letters.find(x=>x.id===id);l.voiceId=nid;l.seconds=Number(p.seconds)||0;l.updatedAt=new Date().toISOString();await this.save(d);
@@ -617,7 +635,7 @@ const W={tok:'',fid:'',iid:'',joined:false,pub:null,urls:{},
 let tokenClient=null;
 function loginScreen(msg){let e=$('#login');
  if(!e){e=document.createElement('div');e.id='login';e.style.cssText='position:fixed;inset:0;z-index:99;background:var(--bg);display:flex;flex-direction:column;align-items:center;justify-content:center;gap:18px;padding:28px;text-align:center';
-  e.innerHTML='<h1 style="font-size:22px;margin:0;font-weight:500">Voice Letters</h1><p style="margin:0;color:var(--mute);font-size:14px;max-width:300px">声は、あなた自身の<br>Googleドライブに保存されます。</p><button class="btn" id="loginBtn">Googleでログイン</button><p id="loginMsg" style="margin:0;color:var(--warn);font-size:13px;min-height:1.7em"></p>';
+  e.innerHTML='<h1 style="font-size:22px;margin:0;font-weight:500">Voice Letters</h1><p style="margin:0;color:var(--mute);font-size:14px;max-width:300px">声は、あなた自身の<br>Googleドライブに保存されます。<br><span style=\'font-size:12px\'>使った件数だけを、名前なしで数えています。</span></p><button class="btn" id="loginBtn">Googleでログイン</button><p id="loginMsg" style="margin:0;color:var(--warn);font-size:13px;min-height:1.7em"></p>';
   document.body.append(e);
   $('#loginBtn').addEventListener('click',()=>{
    if(!window.google||!google.accounts){$('#loginMsg').textContent='読み込み中です。少し待ってもう一度押してください。';return}
@@ -711,6 +729,14 @@ function fillSettings(){
  $('#sTz').innerHTML=TZS.concat(TZS.some(t=>t[0]===S.tz)?[]:[[S.tz,S.tz]]).map(([v,l])=>`<option value="${v}" ${v===S.tz?'selected':''}>${l}</option>`).join('');
  $('#sWho').value=role||'';$('#sErr').textContent='';
  if(S.birthday)$('#calForm').innerHTML=calBtns();
+ if(WEB){$('#whHead').hidden=$('#whForm').hidden=false;const f=$('#whForm');f.innerHTML='<p class="sub" style="margin:0">確認しています…</p>';
+  W.where().then(w=>{f.innerHTML=`<p style="margin:0;font-size:14px;line-height:1.9"><span class="note">アカウント</span><br>${esc(w.mail||'（取得できませんでした）')}<br><span class="note">フォルダ</span><br>${esc(w.folder)}</p><a class="btn ghost full" href="${esc(w.url)}" target="_blank" rel="noopener" style="text-decoration:none;text-align:center">ドライブで保存先を開く</a><button class="btn full" id="whChk">声が残っているか確かめる</button><p class="note" id="whOut" style="margin:0;text-align:center;min-height:1.7em"></p>`;
+   $('#whChk').addEventListener('click',async()=>{const o=$('#whOut');o.style.color='';o.textContent='確かめています…';
+    try{const r=await W.verify();
+     if(!r.total)o.textContent='まだ、あなたの手紙は入っていません。';
+     else if(!r.bad.length)o.textContent=`あなたの手紙 ${r.total}通、すべて残っています。`+(r.others?`（ほかの人の${r.others}通は、その人の画面で確かめられます）`:'');
+     else{o.style.color='var(--warn)';o.textContent=`${r.bad.map(a=>a===0?'誕生':a+'歳').join('・')} の声のファイルが見つかりません。ドライブのゴミ箱を確認してください。`}
+    }catch(e){o.style.color='var(--warn)';o.textContent=e.message||String(e)}})}).catch(e=>{f.innerHTML=`<p class="err" style="margin:0">${esc(e.message||e)}</p>`})}
  if(!LIVE){$('#invHead').hidden=$('#invForm').hidden=false;if(S.joined)$('#invForm').innerHTML='<p class="sub" style="margin:0">家族の手紙帳につながっています。</p>'}
 }
 $('#sSave').addEventListener('click',async()=>{
@@ -803,9 +829,12 @@ function calInfo(){
   'BEGIN:VALARM','ACTION:DISPLAY',`DESCRIPTION:${x(title)}`,'TRIGGER:-P7D','END:VALARM',
   'BEGIN:VALARM','ACTION:DISPLAY',`DESCRIPTION:${x(title)}`,'TRIGGER:PT9H','END:VALARM','END:VEVENT','END:VCALENDAR'].join('\r\n');
  return{g,ics:'data:text/calendar;charset=utf-8,'+encodeURIComponent(ics)}}
-const calBtns=()=>{const c=calInfo(),ios=/iPhone|iPad|iPod/.test(navigator.userAgent);
- return `<a class="btn full" href="${esc(c.g)}" target="_blank" rel="noopener" style="text-decoration:none;text-align:center">Googleカレンダーに入れる</a><a class="btn ghost full" href="${c.ics}" ${ios?'':'download="voice-letters.ics"'} style="text-decoration:none;text-align:center">iPhoneのカレンダーに入れる</a>`};
-function calSheet(){show(`<h3>誕生日を、<br>カレンダーに入れますか？</h3><p class="sub">${S.openAge}歳まで毎年、誕生日に「声の手紙を録る日」の予定が入ります。開いた画面で「保存」を押すと完了です。</p><div style="display:grid;gap:10px;margin-top:20px">${calBtns()}<button class="linkbtn" id="calNo" style="justify-self:center;margin-top:4px">あとで</button></div>`);
+const calBtns=()=>{const c=calInfo(),ios=/iPhone|iPad|iPod/.test(navigator.userAgent),st='style="text-decoration:none;text-align:center"';
+ const a=`<a class="btn ${ios?'full':'ghost full'}" href="${c.ics}" ${ios?'':'download="voice-letters.ics"'} ${st}>iPhoneのカレンダーに入れる</a>`,
+  g=`<a class="btn ${ios?'ghost full':'full'}" href="${esc(c.g)}" target="_blank" rel="noopener" ${st}>Googleカレンダーに入れる</a>`,
+  n='<p class="note" style="margin:0;text-align:center">Googleカレンダーのアプリで開いたときは、<br>「繰り返さない」を「毎年」に変えてから保存してください。</p>';
+ return (ios?a+g:g+a)+n};
+function calSheet(){show(`<h3>誕生日を、<br>カレンダーに入れますか？</h3><p class="sub">${S.openAge}歳まで毎年、誕生日に「声の手紙を録る日」の予定が入ります。開いた画面で「保存」（iPhoneは「追加」）を押すと完了です。</p><div style="display:grid;gap:10px;margin-top:20px">${calBtns()}<button class="linkbtn" id="calNo" style="justify-self:center;margin-top:4px">あとで</button></div>`);
  $('#calNo').addEventListener('click',hide)}
 function show(html){sheet.innerHTML=html;ov.hidden=false;document.body.style.overflow='hidden'}
 function hide(){if(F&&sheet.contains(F)){stopRec(true);compose($('#form'),targetAge())}sheet.querySelectorAll('audio').forEach(a=>a.pause());ov.hidden=true;sheet.innerHTML='';document.body.style.overflow='';if(onHide){const f=onHide;onHide=null;f()}}
