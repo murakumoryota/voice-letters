@@ -657,6 +657,8 @@ function joinScreen(j){const e=document.createElement('div');e.id='join';e.style
  $('#joinNo').addEventListener('click',()=>{clear();e.remove();webStart()});
  const open=()=>{const v=new google.picker.DocsView();if(v.setFileIds)v.setFileIds(j);else v.setOwnedByMe(false).setMimeTypes('application/json');
   new google.picker.PickerBuilder().addView(v).setOAuthToken(W.tok).setDeveloperKey(CFG.key).setAppId(CFG.cid.split('-')[0]).setCallback(d=>{
+   if(d.action===google.picker.Action.CANCEL){msg('選ぶ画面を閉じました。もう一度「参加する」を押してください。');return}
+   if(d.action==='error'){msg('選ぶ画面を開けませんでした。招待した人に連絡してください。');return}
    if(d.action!==google.picker.Action.PICKED)return;
    if(d.docs[0].id!==j){msg('ちがうファイルです。「〜へのvoice letter」を選んでください。');return}
    msg('つないでいます…');W.init(j).then(()=>{clear();e.remove();load()}).catch(x=>msg(x.message||String(x)))}).build().setVisible(true)};
