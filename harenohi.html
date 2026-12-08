@@ -423,6 +423,7 @@ audio{width:100%;margin-top:12px}
   <div class="form" id="whForm" hidden style="display:grid;gap:10px"></div>
   <div><h2>受け取る側の画面</h2><p class="sub">送付したリンクを開くと、この画面が出ます。</p></div>
   <div class="form"><button class="btn ghost full" id="sPreview">受け取る側の画面を見る</button></div>
+  <p class="note" style="text-align:center;margin:0"><a href="privacy.html" target="_blank" rel="noopener" style="color:inherit">プライバシーポリシー</a></p>
 </div></div></section>
 </main>
 </div>
@@ -635,7 +636,7 @@ const W={tok:'',fid:'',iid:'',joined:false,pub:null,urls:{},
 let tokenClient=null;
 function loginScreen(msg){let e=$('#login');
  if(!e){e=document.createElement('div');e.id='login';e.style.cssText='position:fixed;inset:0;z-index:99;background:var(--bg);display:flex;flex-direction:column;align-items:center;justify-content:center;gap:18px;padding:28px;text-align:center';
-  e.innerHTML='<h1 style="font-size:22px;margin:0;font-weight:500">Voice Letters</h1><p style="margin:0;color:var(--mute);font-size:14px;max-width:300px">声は、あなた自身の<br>Googleドライブに保存されます。<br><span style=\'font-size:12px\'>使った件数だけを、名前なしで数えています。</span></p><button class="btn" id="loginBtn">Googleでログイン</button><p id="loginMsg" style="margin:0;color:var(--warn);font-size:13px;min-height:1.7em"></p>';
+  e.innerHTML='<h1 style="font-size:22px;margin:0;font-weight:500">Voice Letters</h1><p style="margin:0;color:var(--mute);font-size:14px;max-width:300px">声は、あなた自身の<br>Googleドライブに保存されます。<br><span style=\'font-size:12px\'>使った件数だけを、名前なしで数えています。</span><br><a href=\'privacy.html\' target=\'_blank\' rel=\'noopener\' style=\'font-size:12px;color:inherit\'>プライバシーポリシー</a></p><button class="btn" id="loginBtn">Googleでログイン</button><p id="loginMsg" style="margin:0;color:var(--warn);font-size:13px;min-height:1.7em"></p>';
   document.body.append(e);
   $('#loginBtn').addEventListener('click',()=>{
    if(!window.google||!google.accounts){$('#loginMsg').textContent='読み込み中です。少し待ってもう一度押してください。';return}
