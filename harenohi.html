@@ -566,7 +566,7 @@ const W={tok:'',fid:'',iid:'',joined:false,pub:null,urls:{},
  meta:l=>({id:l.id,age:l.age,author:l.author,kind:l.kind||'',createdAt:l.createdAt,seconds:l.seconds||0,hasVoice:!!l.voiceId,hasPhoto:!!l.photoId}),
  openAt(d){if(!d.birthday)return null;const[y,m,dd]=d.birthday.split('-').map(Number),u=Date.UTC(y+18,m-1,dd);return new Date(u-tzOff(u,d.tz||'Asia/Tokyo')).toISOString()},
  st(d){return{name:d.name||'',birthday:d.birthday||'',tz:d.tz||'Asia/Tokyo',openAge:18,openAt:this.openAt(d),letters:d.letters.map(l=>({...this.meta(l),mine:this.mine(l,d)})),sentAt:d.shared[this.fid]||null,joined:this.joined,
-   waiting:[...new Set(d.letters.filter(l=>!this.mine(l,d)&&!d.shared[l.root||d.root]).map(l=>l.author))],giftUrl:location.origin+location.pathname+'?k='+this.iid}},
+   waiting:[...new Set(d.letters.filter(l=>!this.mine(l,d)&&!d.shared[l.root||d.root]).map(l=>l.author))],giftUrl:location.origin+location.pathname+'?k='+this.iid+'&openExternalBrowser=1'}},
  mine(l,d){return(l.root||d.root)===this.fid},
  blob(m){const s=atob(m.b64),u=new Uint8Array(s.length);for(let i=0;i<s.length;i++)u[i]=s.charCodeAt(i);return new Blob([u],{type:String(m.mime||'application/octet-stream').split(';')[0]})},
  put(m,base,parent){const b=this.blob(m),ext={'audio/mp4':'m4a','audio/x-m4a':'m4a','audio/mpeg':'mp3','audio/webm':'webm','audio/wav':'wav','image/jpeg':'jpg','image/png':'png'}[b.type]||b.type.split('/')[1]||'bin';
@@ -598,7 +598,7 @@ const W={tok:'',fid:'',iid:'',joined:false,pub:null,urls:{},
   if(this.joined)throw new Error('招待は、最初に始めた人のスマホから行ってください');
   await this.title(await this.load());
   await this.json('drive/v3/files/'+this.iid+'/permissions?sendNotificationEmail=false','POST',{type:'user',role:'writer',emailAddress:m});
-  return location.origin+location.pathname+'?j='+this.iid},
+  return location.origin+location.pathname+'?j='+this.iid+'&openExternalBrowser=1'},
  async saveLetter(p){const d=await this.load();if(!d.birthday)throw new Error('先に誕生日を登録してください');
   const age=Number(p.age),author=String(p.author||'').slice(0,20)||'だれか',t=parts(new Date()),pad=n=>String(n).padStart(2,'0');
   const sub=(await this.json('drive/v3/files?fields=id','POST',{name:`${age}歳 - ${author} - ${t.year}-${pad(t.month)}-${pad(t.day)}`,mimeType:'application/vnd.google-apps.folder',parents:[this.fid]})).id;
@@ -667,8 +667,16 @@ function joinScreen(j){const e=document.createElement('div');e.id='join';e.style
   const go=()=>gapi.load('picker',open);
   if(window.gapi){go();return}
   const sc=document.createElement('script');sc.src='https://apis.google.com/js/api.js';sc.onload=go;sc.onerror=()=>msg('読み込めませんでした。通信を確認して、もう一度押してください。');document.head.append(sc)})}
+/* LINEなどアプリの中のブラウザでは、Googleがログインを止める。Safariなどで開き直してもらう */
+const IN_APP=/\bLine\/|FBAN|FBAV|Instagram/i.test(navigator.userAgent);
+function inAppScreen(){const u=location.href+(location.search?'&':'?')+(/openExternalBrowser=1/.test(location.href)?'':'openExternalBrowser=1'),line=/\bLine\//i.test(navigator.userAgent);
+ const e=document.createElement('div');e.id='inapp';e.style.cssText='position:fixed;inset:0;z-index:99;background:var(--bg);display:flex;flex-direction:column;align-items:center;justify-content:center;gap:16px;padding:28px;text-align:center';
+ e.innerHTML=`<h1 style="font-size:20px;margin:0;font-weight:500;line-height:1.6">${line?'LINEの中では':'アプリの中では'}<br>Googleにログインできません</h1><p style="margin:0;color:var(--mute);font-size:14px;max-width:310px">Googleの決まりで、アプリの中の画面ではログインが止められます。SafariやChromeで開き直してください。</p><a class="btn" href="${esc(u)}" style="text-decoration:none">ブラウザで開き直す</a><button class="linkbtn" id="inCopy">リンクをコピーする</button><p class="note" style="margin:0;max-width:310px">開かないときは、${line?'右下か右上の「…」から「ブラウザで開く」を押すか、':''}コピーしたリンクをSafariに貼り付けてください。</p>`;
+ document.body.append(e);
+ $('#inCopy').addEventListener('click',async()=>{const c=location.href;try{await navigator.clipboard.writeText(c);toast('コピーしました。Safariに貼り付けてください')}catch(x){prompt('このリンクをコピーしてください',c)}})}
 function webBoot(){const q=new URLSearchParams(location.search),k=q.get('k'),j=q.get('j');
  if(k){MODE='gift';GKEY=k;load();return}
+ if(IN_APP){inAppScreen();return}
  if(j){try{sessionStorage.setItem('vl-join',j)}catch(e){}history.replaceState(null,'',location.pathname)}
  const s=document.createElement('script');s.src='https://accounts.google.com/gsi/client';s.async=true;document.head.append(s);
  try{const t=JSON.parse(sessionStorage.getItem('vl-tok')||'null');if(t&&t.e>Date.now())W.tok=t.t}catch(e){}
