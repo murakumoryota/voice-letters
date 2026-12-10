@@ -416,9 +416,10 @@ audio{width:100%;margin-top:12px}
    <button class="btn full" id="sWhoSave" style="margin-top:16px">差出人を変える</button></div>
   <div><h2>カレンダーに入れる</h2><p class="sub">毎年の誕生日に、声の手紙を録る日の予定を入れます。</p></div>
   <div class="form" id="calForm" style="display:grid;gap:10px"></div>
-  <div id="invHead" hidden><h2>家族を招待</h2><p class="sub">パパとママで、同じ子どもへの手紙を一緒に貯められます。お互いの声は聴けません。</p></div>
-  <div class="form" id="invForm" hidden><div class="row"><label for="invMail">招待する人のGmail</label><input type="email" id="invMail" autocomplete="off" inputmode="email" placeholder="example@gmail.com"></div>
-   <p class="err" id="invErr"></p><button class="btn full" id="invBtn">招待する</button><div id="invOut"></div></div>
+  <div id="invHead" hidden><h2>家族を招待</h2><p class="sub">パパとママで、同じ子どもへの手紙を一緒に貯められます。声はそれぞれのGoogleドライブに保存され、お互いの声は聴けません。</p></div>
+  <div class="form" id="invForm" hidden><p class="sub" id="invState" style="margin:0 0 14px"></p>
+   <p class="err" id="invErr"></p><button class="btn full" id="invBtn">招待リンクを作る</button><div id="invOut"></div>
+   <p class="note" style="margin:14px 0 0">リンクを知っている人は、子どもの呼び名・誕生日と、何歳の手紙を誰が入れたかの一覧を見られます。声は見られません。</p></div>
   <div id="whHead" hidden><h2>保存先</h2><p class="sub">声は、ログインしているGoogleアカウントのドライブに入っています。</p></div>
   <div class="form" id="whForm" hidden style="display:grid;gap:10px"></div>
   <div><h2>受け取る側の画面</h2><p class="sub">送付したリンクを開くと、この画面が出ます。</p></div>
@@ -515,7 +516,7 @@ const D={st:{name:'',birthday:'',tz:'Asia/Tokyo',openAge:18,openAt:null,phrase:'
  getState(){return this.pub()},
  setSettings(s){Object.assign(this.st,s);if(this.st.birthday){const[y,m,d]=this.st.birthday.split('-');this.st.openAt=`${+y+18}-${m}-${d}T00:00:00+09:00`}return this.pub()},
  setBirthday(s){return this.setSettings({birthday:s})},
- invite(m){if(!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(String(m).trim()))throw new Error('メールアドレスを確認してください');return 'https://murakumoryota.github.io/voice-letters/?j=sample'},
+ invite(){return 'https://murakumoryota.github.io/voice-letters/harenohi.html?j=sample&openExternalBrowser=1'},
  markSent(){this.st.sentAt=new Date().toISOString();return this.pub()},
  saveLetter(p){demo.push({id:'n'+Date.now(),age:+p.age,author:p.author,kind:p.kind||'',createdAt:new Date().toISOString(),seconds:p.seconds,voice:`data:${p.voice.mime};base64,${p.voice.b64}`,photo:p.photo&&`data:${p.photo.mime};base64,${p.photo.b64}`});return this.pub()},
  replaceVoice(id,p){const l=demo.find(x=>x.id===id);l.voice=`data:${p.voice.mime};base64,${p.voice.b64}`;l.seconds=p.seconds;return this.pub()},
@@ -534,7 +535,13 @@ const GA='https://www.googleapis.com/';
 const COUNT_URL='https://script.google.com/macros/s/AKfycbwY5yzVrF-2JC59wVJtxyE7jfMly2zmBpFqjPa8rBH3lOvLSE8ER5LlZiErDr8ao17D4w/exec';
 const ping=t=>{if(!WEB||!COUNT_URL)return;try{fetch(COUNT_URL,{method:'POST',mode:'no-cors',keepalive:true,headers:{'Content-Type':'text/plain'},body:'t='+t}).catch(()=>{})}catch(e){}};
 const tzOff=(t,tz)=>{const p={};new Intl.DateTimeFormat('en-US',{timeZone:tz,hourCycle:'h23',year:'numeric',month:'numeric',day:'numeric',hour:'numeric',minute:'numeric',second:'numeric'}).formatToParts(new Date(t)).forEach(x=>{if(x.type!=='literal')p[x.type]=+x.value});return Date.UTC(p.year,p.month-1,p.day,p.hour,p.minute,p.second)-t};
-const W={tok:'',fid:'',iid:'',joined:false,pub:null,urls:{},
+/* 家族の連絡箱：参加した人の一覧表の場所を、招待した人の一覧表の場所で暗号にして渡す。運営者には中身が読めない */
+const TE=new TextEncoder(),b64u=a=>btoa(String.fromCharCode(...a)).replace(/\+/g,'-').replace(/\//g,'_').replace(/=+$/,''),u64=s=>Uint8Array.from(atob(s.replace(/-/g,'+').replace(/_/g,'/')),c=>c.charCodeAt(0));
+const sha=async s=>[...new Uint8Array(await crypto.subtle.digest('SHA-256',TE.encode(s)))].map(b=>b.toString(16).padStart(2,'0')).join('');
+const boxKey=async id=>crypto.subtle.importKey('raw',await crypto.subtle.digest('SHA-256',TE.encode('vl-key:'+id)),'AES-GCM',false,['encrypt','decrypt']);
+const sealFor=async(v,id)=>{const iv=crypto.getRandomValues(new Uint8Array(12)),c=new Uint8Array(await crypto.subtle.encrypt({name:'AES-GCM',iv},await boxKey(id),TE.encode(v))),o=new Uint8Array(12+c.length);o.set(iv);o.set(c,12);return b64u(o)};
+const openFor=async(v,id)=>{const a=u64(v);return new TextDecoder().decode(await crypto.subtle.decrypt({name:'AES-GCM',iv:a.slice(0,12)},await boxKey(id),a.slice(12)))};
+const W={tok:'',fid:'',iid:'',pub:null,pcache:null,urls:{},
  async api(path,opt={}){
   const r=await fetch(GA+path,{...opt,headers:{Authorization:'Bearer '+this.tok,...(opt.headers||{})}});
   if(r.status===401){this.tok='';try{sessionStorage.removeItem('vl-tok')}catch(e){}loginScreen('時間が経ったので、もう一度ログインしてください');throw new Error('もう一度ログインしてください')}
@@ -544,30 +551,52 @@ const W={tok:'',fid:'',iid:'',joined:false,pub:null,urls:{},
  list(q,f){return this.api('drive/v3/files?q='+encodeURIComponent(q)+'&fields='+encodeURIComponent('files('+(f||'id')+')')).then(j=>j.files||[])},
  upload(meta,blob){const fd=new FormData();fd.append('metadata',new Blob([JSON.stringify(meta)],{type:'application/json'}));fd.append('file',blob);
   return this.api('upload/drive/v3/files?uploadType=multipart&fields=id',{method:'POST',body:fd})},
- async init(join){
+ /* 自分のフォルダと一覧表を用意する。quiet：招待から始めた人は「始めた家族」に数えない */
+ async init(quiet){
   const a=await this.list("mimeType='application/vnd.google-apps.folder' and appProperties has { key='vl' and value='root' } and trashed=false",'id,name,appProperties');
   const root=a[0]||await this.json('drive/v3/files?fields=id,appProperties','POST',{name:CFG.folder,mimeType:'application/vnd.google-apps.folder',appProperties:{vl:'root'}});
-  this.fid=root.id;this.joined=false;
+  this.fid=root.id;this.pcache=null;
   if(root.name&&root.name!==CFG.folder)this.json('drive/v3/files/'+this.fid,'PATCH',{name:CFG.folder}).catch(()=>{});   /* 前の名前のフォルダは、今の名前にそろえる */
   /* パパかママか・差出人の名前は、Googleアカウント側（自分のフォルダ）に覚えておく。機種変更しても選び直さなくていい */
   {const ap=root.appProperties||{};
    if(ap.who){role=ap.who;store.set('vl-role',role);if(ap.kind){kind=ap.kind;store.set('vl-kind',kind)}}
    else if(role)this.saveWho()}
   const own=await this.list(`'${this.fid}' in parents and trashed=false and (name='letters.json' or appProperties has { key='vl' and value='index' })`);
-  if(join&&own[0]&&own[0].id===join)join='';
-  const idx=join||(root.appProperties||{}).idx;
-  if(idx){let ok=false;try{await this.api('drive/v3/files/'+idx+'?fields=id');ok=true}catch(e){if(!this.tok)throw e;if(join)throw new Error('手紙帳を開けませんでした。招待された本人のアカウントでログインしているか確認してください。')}
-   if(ok){if(join)await this.json('drive/v3/files/'+this.fid,'PATCH',{appProperties:{idx:join}});this.iid=idx;this.joined=true;return}}
   this.iid=own[0]?own[0].id:(await this.upload({name:'きみへのvoice letter',parents:[this.fid],mimeType:'application/json',appProperties:{vl:'index'}},new Blob([JSON.stringify({root:this.fid})],{type:'application/json'}))).id;
   /* 始めた家族として1回だけ数える（一覧表に印を残して、二重に数えない） */
-  if(!this.joined){const d=await this.load();if(!d.cs){d.cs=new Date().toISOString();await this.save(d);ping('start')}}},
- async load(){const r=await this.api('drive/v3/files/'+this.iid+'?alt=media',{raw:true});let d={};try{d=JSON.parse(await r.text()||'{}')}catch(e){}d.letters=d.letters||[];d.shared=d.shared||{};if(!d.root&&!this.joined)d.root=this.fid;return d},
- save(d){return this.api('upload/drive/v3/files/'+this.iid+'?uploadType=media',{method:'PATCH',headers:{'Content-Type':'application/json'},body:JSON.stringify(d,null,1)})},
+  const d=await this.load();if(!d.cs){d.cs=new Date().toISOString();await this.save(d);if(!quiet)ping('start')}
+  await this.mailGet()},
+ /* 参加した側：招待した人の連絡箱に、自分の一覧表の場所を置く */
+ async mailPut(to){if(!COUNT_URL)return;const box=await sha('vl-box:'+to),val=await sealFor(this.iid,to);
+  await fetch(COUNT_URL,{method:'POST',mode:'no-cors',headers:{'Content-Type':'text/plain'},body:'box='+box+'&val='+encodeURIComponent(val)}).catch(()=>{})},
+ /* 招待した側：自分の連絡箱をのぞいて、参加した家族とつながる */
+ async mailGet(){if(!COUNT_URL)return 0;try{const box=await sha('vl-box:'+this.iid),t=(await (await fetch(COUNT_URL+'?box='+box)).text()).trim();if(!t||/[<\s]/.test(t))return 0;
+  const d=await this.load();let add=0;
+  for(const v of t.split('|')){try{const id=await openFor(v,this.iid);if(id&&id!==this.iid&&!d.partners.includes(id)){await this.pubGet(id);d.partners.push(id);add++}}catch(e){}}
+  if(add){await this.save(d);toast('家族とつながりました')}
+  fetch(COUNT_URL,{method:'POST',mode:'no-cors',headers:{'Content-Type':'text/plain'},body:'done='+box}).catch(()=>{});return add}catch(e){return 0}},
+ async load(){const r=await this.api('drive/v3/files/'+this.iid+'?alt=media',{raw:true});let d={};try{d=JSON.parse(await r.text()||'{}')}catch(e){}
+  d.letters=d.letters||[];d.shared=d.shared||{};d.partners=d.partners||[];if(!d.root)d.root=this.fid;return d},
+ save(d){this.pcache=null;return this.api('upload/drive/v3/files/'+this.iid+'?uploadType=media',{method:'PATCH',headers:{'Content-Type':'application/json'},body:JSON.stringify(d,null,1)})},
+ /* 相手の一覧表は「リンクを知っている人は見られる」なので、ログインなしで読める */
+ async pubGet(id){const r=await fetch(GA+'drive/v3/files/'+encodeURIComponent(id)+'?alt=media&key='+CFG.key);
+  if(!r.ok)throw new Error('notfound');const d=await r.json();d.letters=d.letters||[];d.shared=d.shared||{};d.partners=d.partners||[];if(!d.root&&d.letters[0])d.root=d.letters[0].root;d.id=id;return d},
+ async partnersOf(d){if(this.pcache)return this.pcache;const out=[];
+  for(const id of d.partners){if(id===this.iid)continue;try{out.push(await this.pubGet(id))}catch(e){}}
+  return this.pcache=out},
+ /* 自分の一覧表を、リンクを知っている人だけ見られるようにする（声のファイルは非公開のまま） */
+ async openIndex(d){if(d.pubAt)return;await this.json('drive/v3/files/'+this.iid+'/permissions','POST',{type:'anyone',role:'reader'});d.pubAt=new Date().toISOString();await this.save(d)},
  meta:l=>({id:l.id,age:l.age,author:l.author,kind:l.kind||'',createdAt:l.createdAt,seconds:l.seconds||0,hasVoice:!!l.voiceId,hasPhoto:!!l.photoId}),
  openAt(d){if(!d.birthday)return null;const[y,m,dd]=d.birthday.split('-').map(Number),u=Date.UTC(y+18,m-1,dd);return new Date(u-tzOff(u,d.tz||'Asia/Tokyo')).toISOString()},
- st(d){return{name:d.name||'',birthday:d.birthday||'',tz:d.tz||'Asia/Tokyo',openAge:18,openAt:this.openAt(d),letters:d.letters.map(l=>({...this.meta(l),mine:this.mine(l,d)})),sentAt:d.shared[this.fid]||null,joined:this.joined,
-   waiting:[...new Set(d.letters.filter(l=>!this.mine(l,d)&&!d.shared[l.root||d.root]).map(l=>l.author))],giftUrl:location.origin+location.pathname+'?k='+this.iid+'&openExternalBrowser=1'}},
- mine(l,d){return(l.root||d.root)===this.fid},
+ /* 自分の手紙と、つながっている家族の手紙を1つの一覧にする */
+ merge(d,ps){const own=d.letters.filter(l=>(l.root||d.root)===d.root).map(l=>({...l,root:l.root||d.root,mine:true})),shared={...d.shared};
+  const others=[];ps.forEach(p=>{Object.assign(shared,p.shared);p.letters.filter(l=>(l.root||p.root)===p.root).forEach(l=>others.push({...l,root:l.root||p.root,mine:false}))});
+  return{letters:own.concat(others),shared}},
+ async out(d){const ps=await this.partnersOf(d),m=this.merge(d,ps),src=d.birthday?d:(ps.find(p=>p.birthday)||d);
+  return{name:src.name||'',birthday:src.birthday||'',tz:src.tz||'Asia/Tokyo',openAge:18,openAt:this.openAt(src),
+   letters:m.letters.map(l=>({...this.meta(l),mine:l.mine})),sentAt:d.shared[this.fid]||null,partners:ps.length,joined:ps.length>0,
+   waiting:[...new Set(m.letters.filter(l=>!l.mine&&!m.shared[l.root]).map(l=>l.author))],
+   giftUrl:location.origin+location.pathname+'?k='+[this.iid,...ps.map(p=>p.id)].join(',')+'&openExternalBrowser=1'}},
  blob(m){const s=atob(m.b64),u=new Uint8Array(s.length);for(let i=0;i<s.length;i++)u[i]=s.charCodeAt(i);return new Blob([u],{type:String(m.mime||'application/octet-stream').split(';')[0]})},
  put(m,base,parent){const b=this.blob(m),ext={'audio/mp4':'m4a','audio/x-m4a':'m4a','audio/mpeg':'mp3','audio/webm':'webm','audio/wav':'wav','image/jpeg':'jpg','image/png':'png'}[b.type]||b.type.split('/')[1]||'bin';
   return this.upload({name:base+'.'+ext,parents:[parent],mimeType:b.type},b).then(j=>j.id)},
@@ -577,28 +606,31 @@ const W={tok:'',fid:'',iid:'',joined:false,pub:null,urls:{},
  /* 保存先（どのアカウントの、どのフォルダか）と、声のファイルが本当に残っているかの確認 */
  async where(){let mail='';try{mail=((await this.api('drive/v3/about?fields='+encodeURIComponent('user(emailAddress)'))).user||{}).emailAddress||''}catch(e){}
   return{mail,folder:CFG.folder,url:'https://drive.google.com/drive/folders/'+this.fid}},
- async verify(){const d=await this.load(),mine=d.letters.filter(l=>this.mine(l,d)),bad=[];
+ async verify(){const d=await this.load(),mine=d.letters.filter(l=>(l.root||d.root)===d.root),bad=[],ps=await this.partnersOf(d);
   for(const l of mine){let ok=false;try{const f=await this.api('drive/v3/files/'+l.voiceId+'?fields=id,size,trashed');ok=!f.trashed&&+f.size>0}catch(e){if(!this.tok)throw e}
    if(!ok)bad.push(l.age)}
-  return{total:mine.length,others:d.letters.length-mine.length,bad}},
+  return{total:mine.length,others:this.merge(d,ps).letters.length-mine.length,bad}},
  saveWho(){return this.json('drive/v3/files/'+this.fid,'PATCH',{appProperties:{who:role||'',kind:kind||''}}).catch(()=>{})},
- async title(d){if(this.joined)return;try{await this.json('drive/v3/files/'+this.iid,'PATCH',{name:(d.name||'きみ')+'へのvoice letter',appProperties:{vl:'index'}})}catch(e){}},
- async getState(){return this.st(await this.load())},
+ async title(d){try{await this.json('drive/v3/files/'+this.iid,'PATCH',{name:(d.name||'きみ')+'へのvoice letter',appProperties:{vl:'index'}})}catch(e){}},
+ async getState(){return this.out(await this.load())},
  async setSettings(s){const d=await this.load();
   if(s.birthday!==undefined){if(!/^\d{4}-\d{2}-\d{2}$/.test(String(s.birthday)))throw new Error('誕生日の形式が正しくありません');d.birthday=String(s.birthday)}
   if(s.name!==undefined)d.name=String(s.name).slice(0,20);if(s.tz!==undefined)d.tz=String(s.tz);
-  await this.save(d);if(s.name!==undefined)await this.title(d);return this.st(d)},
+  await this.save(d);if(s.name!==undefined)await this.title(d);return this.out(d)},
  setBirthday(s){return this.setSettings({birthday:s})},
- /* 届けるとき：リンクを知っている人が聴けるようにフォルダを公開にする */
- async markSent(){const pub={type:'anyone',role:'reader'};
-  await this.json('drive/v3/files/'+this.fid+'/permissions','POST',pub);
-  try{await this.json('drive/v3/files/'+this.iid+'/permissions','POST',pub)}catch(e){if(!this.joined)throw e}
-  const d=await this.load(),first=!d.shared[this.fid];d.shared[this.fid]=new Date().toISOString();d.sentAt=d.sentAt||d.shared[this.fid];await this.save(d);if(first)ping('sent');return this.st(d)},
- async invite(m){m=String(m||'').trim();if(!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(m))throw new Error('メールアドレスを確認してください');
-  if(this.joined)throw new Error('招待は、最初に始めた人のスマホから行ってください');
-  await this.title(await this.load());
-  await this.json('drive/v3/files/'+this.iid+'/permissions?sendNotificationEmail=false','POST',{type:'user',role:'writer',emailAddress:m});
-  return location.origin+location.pathname+'?j='+this.iid+'&openExternalBrowser=1'},
+ /* 届けるとき：自分のフォルダを、リンクを知っている人が聴けるようにする */
+ async markSent(){await this.json('drive/v3/files/'+this.fid+'/permissions','POST',{type:'anyone',role:'reader'});
+  const d=await this.load();await this.openIndex(d);const first=!d.shared[this.fid];d.shared[this.fid]=new Date().toISOString();d.sentAt=d.sentAt||d.shared[this.fid];await this.save(d);if(first)ping('sent');return this.out(d)},
+ /* 招待リンク：自分の一覧表をリンクで見られるようにして、その場所を渡す */
+ async invite(){const d=await this.load();await this.title(d);await this.openIndex(d);return location.origin+location.pathname+'?j='+this.iid+'&openExternalBrowser=1'},
+ /* 招待リンクを開いた側：相手の一覧表を読んで、つながる */
+ async peek(j){if(j===this.iid)return{self:true};try{return await this.pubGet(j)}catch(e){throw new Error('招待リンクが古いようです。相手に、設定の「家族を招待」からもう一度リンクを作ってもらってください。')}},
+ async pair(j){const p=await this.peek(j);if(p.self)return{self:true};const d=await this.load(),already=d.partners.includes(j);
+  if(!already)d.partners.push(j);
+  if(!d.birthday&&p.birthday){d.birthday=p.birthday;d.name=p.name||d.name;d.tz=p.tz||d.tz}
+  await this.save(d);await this.openIndex(d);if(d.name)await this.title(d);
+  if(!p.partners.includes(this.iid))await this.mailPut(j);
+  return{name:p.name||''}},
  async saveLetter(p){const d=await this.load();if(!d.birthday)throw new Error('先に誕生日を登録してください');
   const age=Number(p.age),author=String(p.author||'').slice(0,20)||'だれか',t=parts(new Date()),pad=n=>String(n).padStart(2,'0');
   const sub=(await this.json('drive/v3/files?fields=id','POST',{name:`${age}歳 - ${author} - ${t.year}-${pad(t.month)}-${pad(t.day)}`,mimeType:'application/vnd.google-apps.folder',parents:[this.fid]})).id;
@@ -606,31 +638,34 @@ const W={tok:'',fid:'',iid:'',joined:false,pub:null,urls:{},
   if(p.voice)l.voiceId=await this.put(p.voice,'voice',sub);
   if(p.photo)l.photoId=await this.put(p.photo,'photo',sub);
   const d2=await this.load();d2.letters.push(l);
-  /* 2年目：家族の手紙が、300日以上あけて入っていたら1回だけ数える */
+  /* 2年目：手紙が、300日以上あけて入っていたら1回だけ数える */
   const ts=d2.letters.map(x=>+new Date(x.createdAt)),y2=!d2.c2&&Math.max(...ts)-Math.min(...ts)>=300*864e5;if(y2)d2.c2=new Date().toISOString();
-  await this.save(d2);ping('seal');if(y2)ping('year2');return this.st(d2)},
- async replaceVoice(id,p){let d=await this.load(),l=d.letters.find(x=>x.id===id);if(!l)throw new Error('手紙が見つかりません');if(!this.mine(l,d))throw new Error('録り直せるのは、入れた本人だけです');
+  await this.save(d2);ping('seal');if(y2)ping('year2');return this.out(d2)},
+ async replaceVoice(id,p){let d=await this.load(),l=d.letters.find(x=>x.id===id);if(!l)throw new Error('録り直せるのは、入れた本人だけです');
   const old=l.voiceId,nid=await this.put(p.voice,'voice',l.folderId);
   d=await this.load();l=d.letters.find(x=>x.id===id);l.voiceId=nid;l.seconds=Number(p.seconds)||0;l.updatedAt=new Date().toISOString();await this.save(d);
-  if(old)this.json('drive/v3/files/'+old,'PATCH',{trashed:true}).catch(()=>{});return this.st(d)},
+  if(old)this.json('drive/v3/files/'+old,'PATCH',{trashed:true}).catch(()=>{});return this.out(d)},
  async renameAuthor(o,n){n=String(n||'').slice(0,20);if(!n)throw new Error('名前を入れてください');
-  const d=await this.load();d.letters.forEach(l=>{if(l.author===o){l.author=n;if(!l.kind&&this.mine(l,d)&&kind)l.kind=kind}});await this.save(d);return this.st(d)},
- async deleteLetter(id){const d=await this.load(),l=d.letters.find(x=>x.id===id);if(!l)throw new Error('手紙が見つかりません');if(!this.mine(l,d))throw new Error('消せるのは、入れた本人だけです');
-  d.letters=d.letters.filter(x=>x.id!==id);await this.save(d);this.json('drive/v3/files/'+l.folderId,'PATCH',{trashed:true}).catch(()=>{});return this.st(d)},
- async openLetter(id){const d=await this.load(),l=d.letters.find(x=>x.id===id);if(!l)throw new Error('手紙が見つかりません');if(!this.mine(l,d))throw new Error(l.author+'の手紙は、'+l.author+'だけが開けられます');
+  const d=await this.load();d.letters.forEach(l=>{if(l.author===o){l.author=n;if(!l.kind&&kind)l.kind=kind}});await this.save(d);return this.out(d)},
+ async deleteLetter(id){const d=await this.load(),l=d.letters.find(x=>x.id===id);if(!l)throw new Error('消せるのは、入れた本人だけです');
+  d.letters=d.letters.filter(x=>x.id!==id);await this.save(d);this.json('drive/v3/files/'+l.folderId,'PATCH',{trashed:true}).catch(()=>{});return this.out(d)},
+ async openLetter(id){const d=await this.load(),l=d.letters.find(x=>x.id===id);
+  if(!l){const o=(await this.out(d)).letters.find(x=>x.id===id);throw new Error(o?o.author+'の手紙は、'+o.author+'だけが開けられます':'手紙が見つかりません')}
   const out={id,age:l.age,author:l.author,createdAt:l.createdAt,early:new Date()<new Date(this.openAt(d))};
   if(l.voiceId)out.voice=await this.media(l.voiceId);if(l.photoId)out.photo=await this.media(l.photoId);return out},
- async giftState(k){let d;
-  if(this.tok&&this.iid)d=await this.load();
-  else{const r=await fetch(GA+'drive/v3/files/'+encodeURIComponent(k)+'?alt=media&key='+CFG.key);
-   if(!r.ok)throw new Error('この手紙は、まだ届いていません。');d=await r.json();d.letters=d.letters||[];d.shared=d.shared||{}}
-  this.pub=d;const o=this.openAt(d),opened=!!o&&new Date()>=new Date(o);
-  return{name:d.name||'',tz:d.tz||'Asia/Tokyo',openAge:18,openAt:o,opened,count:d.letters.length,
-   letters:opened?d.letters.map(this.meta).sort((a,b)=>a.age-b.age||a.createdAt.localeCompare(b.createdAt)):[]}},
- async giftOpen(k,id){const d=this.pub||{letters:[]},o=this.openAt(d);if(!o||new Date()<new Date(o))throw new Error('まだ開けられません');
-  const l=d.letters.find(x=>x.id===id);if(!l)throw new Error('手紙が見つかりません');
-  const pub=!this.tok,out={id,age:l.age,author:l.author,createdAt:l.createdAt};
-  if(pub&&!d.shared[l.root||d.root])throw new Error(l.author+'の手紙は、まだ届いていません。');
+ /* 受け取る側：リンクに入っている一覧表（パパとママの分）をまとめて読む */
+ async giftState(k){const ids=String(k).split(',').filter(Boolean);let base=null,ps=[];
+  if(this.tok&&this.iid){base=await this.load();base.id=this.iid;ps=await this.partnersOf(base)}
+  else{for(const id of ids){try{const d=await this.pubGet(id);if(!base)base=d;else ps.push(d)}catch(e){}}
+   if(!base)throw new Error('この手紙は、まだ届いていません。')}
+  const m=this.merge(base,ps),src=base.birthday?base:(ps.find(p=>p.birthday)||base);
+  this.pub={letters:m.letters,shared:m.shared,src};const o=this.openAt(src),opened=!!o&&new Date()>=new Date(o);
+  return{name:src.name||'',tz:src.tz||'Asia/Tokyo',openAge:18,openAt:o,opened,count:m.letters.length,
+   letters:opened?m.letters.map(this.meta).sort((a,b)=>a.age-b.age||a.createdAt.localeCompare(b.createdAt)):[]}},
+ async giftOpen(k,id){const g=this.pub||{letters:[],shared:{},src:{}},o=this.openAt(g.src);if(!o||new Date()<new Date(o))throw new Error('まだ開けられません');
+  const l=g.letters.find(x=>x.id===id);if(!l)throw new Error('手紙が見つかりません');
+  const pub=!this.tok||!l.mine,out={id,age:l.age,author:l.author,createdAt:l.createdAt};
+  if(pub&&!g.shared[l.root])throw new Error(l.author+'の手紙は、まだ届いていません。');
   if(l.voiceId)out.voice=await this.media(l.voiceId,pub);if(l.photoId)out.photo=await this.media(l.photoId,pub);return out}};
 /* ログイン画面 */
 let tokenClient=null;
@@ -649,24 +684,21 @@ function loginScreen(msg){let e=$('#login');
  $('#loginMsg').textContent=msg||''}
 const webErr=e=>{loaded=true;if($('#login'))return;document.body.insertAdjacentHTML('beforeend',`<p class="err" style="text-align:center;padding:40px 20px">${esc(e.message||e)}</p>`)};
 const joinId=()=>{try{return sessionStorage.getItem('vl-join')||''}catch(e){return''}};
-function webStart(){const j=joinId();if(j){joinScreen(j);return}W.init().then(load).catch(webErr)}
-/* 招待された人：共有された手紙帳（一覧表）を選んで参加する */
-function joinScreen(j){const e=document.createElement('div');e.id='join';e.style.cssText='position:fixed;inset:0;z-index:98;background:var(--bg);display:flex;flex-direction:column;align-items:center;justify-content:center;gap:16px;padding:28px;text-align:center';
- e.innerHTML='<h1 style="font-size:22px;margin:0;font-weight:500">家族の手紙帳に参加する</h1><p style="margin:0;color:var(--mute);font-size:14px;max-width:310px">次の画面で「〜へのvoice letter」を選んでください。<br>同じ子どもへの手紙を、一緒に貯められます。<br>お互いの声は聴けません。</p><button class="btn" id="joinBtn">参加する</button><button class="linkbtn" id="joinNo">参加しないで始める</button><p id="joinMsg" style="margin:0;color:var(--warn);font-size:13px;min-height:1.7em"></p>';
- document.body.append(e);const msg=t=>$('#joinMsg').textContent=t,clear=()=>{try{sessionStorage.removeItem('vl-join')}catch(x){}};
- $('#joinNo').addEventListener('click',()=>{clear();e.remove();webStart()});
- const open=()=>{const v=new google.picker.DocsView();if(v.setFileIds)v.setFileIds(j);else v.setOwnedByMe(false).setMimeTypes('application/json');
-  new google.picker.PickerBuilder().addView(v).setOAuthToken(W.tok).setDeveloperKey(CFG.key).setAppId(CFG.cid.split('-')[0]).setCallback(d=>{
-   if(d.action===google.picker.Action.CANCEL){msg('選ぶ画面を閉じました。もう一度「参加する」を押してください。');return}
-   if(d.action==='error'){msg('選ぶ画面を開けませんでした。招待した人に連絡してください。');return}
-   if(d.action!==google.picker.Action.PICKED)return;
-   if(d.docs[0].id!==j){msg('ちがうファイルです。「〜へのvoice letter」を選んでください。');return}
-   msg('つないでいます…');W.init(j).then(()=>{clear();e.remove();load()}).catch(x=>msg(x.message||String(x)))}).build().setVisible(true)};
- $('#joinBtn').addEventListener('click',()=>{msg('');
-  if(window.google&&google.picker){open();return}
-  const go=()=>gapi.load('picker',open);
-  if(window.gapi){go();return}
-  const sc=document.createElement('script');sc.src='https://apis.google.com/js/api.js';sc.onload=go;sc.onerror=()=>msg('読み込めませんでした。通信を確認して、もう一度押してください。');document.head.append(sc)})}
+function webStart(){const j=joinId();W.init(!!j).then(()=>j?joinScreen(j):load()).catch(webErr)}
+/* 招待リンクを開いた人：相手の手紙帳とつながる（ファイルを選ぶ画面は使わない） */
+function joinScreen(j){const clear=()=>{try{sessionStorage.removeItem('vl-join')}catch(x){}};
+ const e=document.createElement('div');e.id='join';e.style.cssText='position:fixed;inset:0;z-index:98;background:var(--bg);display:flex;flex-direction:column;align-items:center;justify-content:center;gap:16px;padding:28px;text-align:center';
+ document.body.append(e);const done=()=>{clear();e.remove();load()};
+ e.innerHTML='<p class="sub">招待を確認しています…</p>';
+ W.peek(j).then(p=>{
+  if(p.self){done();return}
+  const nm=esc(toName(p.name));
+  e.innerHTML=`<h1 style="font-size:22px;margin:0;font-weight:500;line-height:1.6">${nm}への声の手紙に<br>参加しますか？</h1><p style="margin:0;color:var(--mute);font-size:14px;max-width:310px">同じ子どもへの手紙を、一緒に貯められます。<br>声は、それぞれのGoogleドライブに保存されます。<br>お互いの声は聴けません。</p><button class="btn" id="joinBtn">参加する</button><button class="linkbtn" id="joinNo">参加しない</button><p id="joinMsg" style="margin:0;color:var(--warn);font-size:13px;min-height:1.7em"></p>`;
+  $('#joinNo').addEventListener('click',done);
+  $('#joinBtn').addEventListener('click',async()=>{const b=$('#joinBtn');b.disabled=true;$('#joinMsg').textContent='つないでいます…';
+   try{const r=await W.pair(j);if(!r.self)toast('参加しました。招待した人の画面にも、次に開いたときに並びます');done();
+   }catch(x){b.disabled=false;$('#joinMsg').textContent=x.message||String(x)}})
+ }).catch(x=>{e.innerHTML=`<p style="margin:0;max-width:310px;font-size:14px">${esc(x.message||x)}</p><button class="btn" id="joinOk">このまま始める</button>`;$('#joinOk').addEventListener('click',done)})}
 /* LINEなどアプリの中のブラウザでは、Googleがログインを止める。Safariなどで開き直してもらう */
 const IN_APP=/\bLine\/|FBAN|FBAV|Instagram/i.test(navigator.userAgent);
 function inAppScreen(){const u=location.href+(location.search?'&':'?')+(/openExternalBrowser=1/.test(location.href)?'':'openExternalBrowser=1'),line=/\bLine\//i.test(navigator.userAgent);
@@ -748,7 +780,7 @@ function fillSettings(){
      else if(!r.bad.length)o.textContent=`あなたの手紙 ${r.total}通、すべて残っています。`+(r.others?`（ほかの人の${r.others}通は、その人の画面で確かめられます）`:'');
      else{o.style.color='var(--warn)';o.textContent=`${r.bad.map(a=>a===0?'誕生':a+'歳').join('・')} の声のファイルが見つかりません。ドライブのゴミ箱を確認してください。`}
     }catch(e){o.style.color='var(--warn)';o.textContent=e.message||String(e)}})}).catch(e=>{f.innerHTML=`<p class="err" style="margin:0">${esc(e.message||e)}</p>`})}
- if(!LIVE){$('#invHead').hidden=$('#invForm').hidden=false;if(S.joined)$('#invForm').innerHTML='<p class="sub" style="margin:0">家族の手紙帳につながっています。</p>'}
+ if(!LIVE){$('#invHead').hidden=$('#invForm').hidden=false;$('#invState').textContent=S.partners?'家族とつながっています。もう一度つなぎ直すときも、ここからリンクを作れます。':'まだ、だれともつながっていません。';$('#invOut').innerHTML=''}
 }
 $('#sSave').addEventListener('click',async()=>{
  if(!$('#sBd').value){$('#sErr').textContent='誕生日を入れてください';return}
@@ -760,9 +792,9 @@ $('#sWhoSave').addEventListener('click',async()=>{const nw=$('#sWho').value.trim
  try{if($('#sWhoAll').checked&&S.letters.some(l=>l.author===old))S=await call('renameAuthor',old,nw);
   role=nw;store.set('vl-role',role);if(WEB)W.saveWho();render();compose($('#form'),targetAge());toast(`「${nw}より」にしました`)}catch(e){toast(e.message||String(e))}b.textContent='差出人を変える'});
 $('#invBtn').addEventListener('click',async()=>{const b=$('#invBtn');b.disabled=true;$('#invErr').textContent='';
- try{const u=await call('invite',$('#invMail').value);
-  $('#invOut').innerHTML=`<p class="note" style="margin:16px 0 8px">招待しました。このリンクを相手に送ってください。</p><textarea id="invUrl" rows="3" readonly>${esc(u)}</textarea><button class="btn ghost full" id="invCopy" style="margin-top:10px">リンクをコピー</button>`;
-  $('#invCopy').addEventListener('click',async()=>{try{await navigator.clipboard.writeText(u);toast('コピーしました')}catch(e){$('#invUrl').select();toast('長押しでコピーしてください')}})}
+ try{const u=await call('invite');const msg=`Voice Letters で、${toName(S.name)}への声の手紙を一緒に貯めませんか？\nSafariで開いてください。\n${u}`;
+  $('#invOut').innerHTML=`<p class="note" style="margin:16px 0 8px">このリンクを相手に送ってください。相手が参加すると、次にアプリを開いたときに、お互いの手紙が一覧に並びます。</p><a class="btn full" href="https://line.me/R/msg/text/?${encodeURIComponent(msg)}" style="text-decoration:none">LINEで送る</a><button class="btn ghost full" id="invCopy" style="margin-top:10px">リンクをコピー</button>`;
+  $('#invCopy').addEventListener('click',async()=>{try{await navigator.clipboard.writeText(u);toast('コピーしました')}catch(e){prompt('このリンクをコピーしてください',u)}})}
  catch(e){$('#invErr').textContent=e.message||String(e)}b.disabled=false});
 $('#sPreview').addEventListener('click',async()=>{const k=(S.giftUrl.match(/[?&]k=([^&]+)/)||[])[1]||'demo';
  MODE='gift';GKEY=k;fromParent=true;
