@@ -577,7 +577,7 @@ const D={st:{name:'',birthday:'',tz:'Asia/Tokyo',openAge:18,openAt:null,phrase:'
  giftOpen(k,id){const l=demo.find(x=>x.id===id);return{id,age:l.age,author:l.author,createdAt:l.createdAt,voice:l.voice,photo:l.photo,sample:!l.voice}}};
 /* ---- 共有版（GitHub Pages）：ログインした人のGoogleドライブに保存 ---- */
 const WEB=!LIVE&&/github\.io$/.test(location.hostname);
-const CFG={cid:'737250624512-4k1i10879qjoo0uut3695964hbhji1h1.apps.googleusercontent.com',key:'AIzaSyCEroLkaWBDEzafTIzfc0S3sMcZCn5_-r8',scope:'https://www.googleapis.com/auth/drive.file',folder:'本番：Voice Letters（18歳まで開けない）'};
+const CFG={cid:'737250624512-4k1i10879qjoo0uut3695964hbhji1h1.apps.googleusercontent.com',key:'AIzaSyCEroLkaWBDEzafTIzfc0S3sMcZCn5_-r8',scope:'https://www.googleapis.com/auth/drive.file',folder:'Voice Letters（18歳まで開けない）'};
 const GA='https://www.googleapis.com/';
 /* 使った件数だけを数える（名前・メール・声は送らない）。送り先はRyoのApps Script */
 const COUNT_URL='https://script.google.com/macros/s/AKfycbwY5yzVrF-2JC59wVJtxyE7jfMly2zmBpFqjPa8rBH3lOvLSE8ER5LlZiErDr8ao17D4w/exec';
@@ -603,8 +603,7 @@ const W={tok:'',fid:'',iid:'',pub:null,pcache:null,urls:{},
  async init(quiet){
   const a=await this.list("mimeType='application/vnd.google-apps.folder' and appProperties has { key='vl' and value='root' } and trashed=false",'id,name,appProperties');
   const root=a[0]||await this.json('drive/v3/files?fields=id,appProperties','POST',{name:CFG.folder,mimeType:'application/vnd.google-apps.folder',appProperties:{vl:'root'}});
-  this.fid=root.id;this.pcache=null;
-  if(root.name&&root.name!==CFG.folder)this.json('drive/v3/files/'+this.fid,'PATCH',{name:CFG.folder}).catch(()=>{});   /* 前の名前のフォルダは、今の名前にそろえる */
+  this.fid=root.id;this.fname=root.name||CFG.folder;this.pcache=null;   /* フォルダ名は使う人が自由に変えてよい（目印で探すので、名前が変わっても動く） */
   /* パパかママか・差出人の名前は、Googleアカウント側（自分のフォルダ）に覚えておく。機種変更しても選び直さなくていい */
   {const ap=root.appProperties||{};
    if(ap.who){role=ap.who;store.set('vl-role',role);if(ap.kind){kind=ap.kind;store.set('vl-kind',kind)}}
@@ -653,7 +652,7 @@ const W={tok:'',fid:'',iid:'',pub:null,pcache:null,urls:{},
   if(!r.ok)throw new Error('声を読み込めませんでした');return this.urls[id]=URL.createObjectURL(await r.blob())},
  /* 保存先（どのアカウントの、どのフォルダか）と、声のファイルが本当に残っているかの確認 */
  async where(){let mail='';try{mail=((await this.api('drive/v3/about?fields='+encodeURIComponent('user(emailAddress)'))).user||{}).emailAddress||''}catch(e){}
-  return{mail,folder:CFG.folder,url:'https://drive.google.com/drive/folders/'+this.fid}},
+  return{mail,folder:this.fname||CFG.folder,url:'https://drive.google.com/drive/folders/'+this.fid}},
  async verify(){const d=await this.load(),mine=d.letters.filter(l=>(l.root||d.root)===d.root),bad=[],ps=await this.partnersOf(d);
   for(const l of mine){let ok=false;try{const f=await this.api('drive/v3/files/'+l.voiceId+'?fields=id,size,trashed');ok=!f.trashed&&+f.size>0}catch(e){if(!this.tok)throw e}
    if(!ok)bad.push(l.age)}
