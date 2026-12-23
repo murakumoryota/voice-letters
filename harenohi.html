@@ -298,6 +298,9 @@ audio{width:100%;margin-top:12px}
 .howbox p{font-size:12px;color:var(--mute);margin:14px 0 0;text-align:center}
 .hd{fill:var(--paper);stroke:var(--ink);stroke-width:2}.hw rect,.hs{fill:var(--seal)}.hl{fill:none;stroke:var(--ink);stroke-width:2.4;stroke-linecap:round;stroke-linejoin:round}
 
+/* ---- つなぎ直しバー ---- */
+.rebar{position:fixed;left:50%;transform:translateX(-50%);bottom:calc(16px + env(safe-area-inset-bottom));z-index:9;display:flex;gap:10px;align-items:center;white-space:nowrap;appearance:none;border:1px solid var(--line);background:var(--paper);color:var(--sub);font:13px "Zen Kaku Gothic New",sans-serif;padding:10px 16px;border-radius:999px;box-shadow:0 4px 16px rgb(0 0 0/.12);cursor:pointer}
+.rebar b{color:var(--seal);font-weight:500}.rebar:disabled{opacity:.6}
 /* ---- 設定（一覧型） ---- */
 :root{--sub:light-dark(#5c5c63,#b4b4bb);--ok:light-dark(#2f6b3a,#8fd19e);--okBg:light-dark(#eef6ef,#1d2b20)}
 .set2{padding:28px 0 64px}
@@ -591,8 +594,9 @@ const sealFor=async(v,id)=>{const iv=crypto.getRandomValues(new Uint8Array(12)),
 const openFor=async(v,id)=>{const a=u64(v);return new TextDecoder().decode(await crypto.subtle.decrypt({name:'AES-GCM',iv:a.slice(0,12)},await boxKey(id),a.slice(12)))};
 const W={tok:'',fid:'',iid:'',pub:null,pcache:null,urls:{},
  async api(path,opt={}){
+  if(!this.tok){needAuth();throw new Error(RE_MSG)}
   const r=await fetch(GA+path,{...opt,headers:{Authorization:'Bearer '+this.tok,...(opt.headers||{})}});
-  if(r.status===401){this.tok='';try{sessionStorage.removeItem('vl-tok')}catch(e){}loginScreen('時間が経ったので、もう一度ログインしてください');throw new Error('もう一度ログインしてください')}
+  if(r.status===401){this.tok='';store.set('vl-tok','');needAuth();throw new Error(RE_MSG)}
   if(!r.ok){let m=r.status;try{m=(await r.json()).error.message||m}catch(e){}throw new Error('保存先とのやりとりに失敗しました（'+m+'）')}
   return opt.raw?r:(r.status===204?{}:r.json())},
  json(path,method,body){return this.api(path,{method,headers:{'Content-Type':'application/json'},body:JSON.stringify(body)})},
@@ -716,18 +720,37 @@ const W={tok:'',fid:'',iid:'',pub:null,pcache:null,urls:{},
   if(l.voiceId)out.voice=await this.media(l.voiceId,pub);if(l.photoId)out.photo=await this.media(l.photoId,pub);return out}};
 /* ログイン画面 */
 let tokenClient=null;
+/* ---- ログインを続けて使う ----
+   Googleの合鍵（アクセストークン）は1時間で切れる。切れても、前回の画面（このスマホに残した控え）をそのまま出し、
+   保存や再生などGoogleドライブが必要なときだけ「Googleにつなぎ直す」を1回押してもらう。2回目からはアカウント選択も出ない */
+const RE_MSG='Googleにつなぎ直してください';
+function auth(again,fail,ok){
+ if(!window.google||!google.accounts){fail('読み込み中です。少し待ってもう一度押してください。');return}
+ tokenClient=google.accounts.oauth2.initTokenClient({client_id:CFG.cid,scope:CFG.scope,callback:r=>{
+  if(r.error||!r.access_token){fail(again?'つなげませんでした。もう一度押してください。':'ログインできませんでした。もう一度お試しください。');return}
+  if(!String(r.scope||'').includes('drive.file')){fail('保存の許可にチェックを入れて、もう一度お試しください。');return}
+  W.tok=r.access_token;store.set('vl-tok',JSON.stringify({t:r.access_token,e:Date.now()+(+r.expires_in-120)*1000}));store.set('vl-was','1');
+  W.api('drive/v3/about?fields='+encodeURIComponent('user(emailAddress)')).then(a=>{const m=(a.user||{}).emailAddress;if(m)store.set('vl-hint',m)}).catch(()=>{});
+  ok()}});
+ const o={};if(store.get('vl-was')){o.prompt='';const h=store.get('vl-hint');if(h)o.login_hint=h}
+ tokenClient.requestAccessToken(o)}
+function saveCache(){if(WEB&&S)try{store.set('vl-cache',JSON.stringify(S))}catch(e){}}
+function refreshState(){return W.init(true).then(()=>call('getState')).then(s=>{S=s;TZ=s.tz||TZ;saveCache();$('#reBar')&&$('#reBar').remove();route();if(!$('#p-settings').hidden)fillSettings()})}
+function reBar(){if($('#reBar'))return;const b=document.createElement('button');b.id='reBar';b.className='rebar';
+ b.innerHTML='<span>前回の内容を表示しています</span><b>Googleにつなぎ直す</b>';document.body.append(b);
+ b.addEventListener('click',()=>{b.disabled=true;auth(true,m=>{b.disabled=false;toast(m)},()=>refreshState().then(()=>toast('最新の状態になりました')).catch(e=>{b.disabled=false;toast(e.message||String(e))}))})}
+function needAuth(){if(!S){loginScreen('時間が経ったので、もう一度ログインしてください');return}reBar();
+ if(!ov.hidden&&$('#reGo'))return;
+ show('<h3 class="one">Googleにつなぎ直してください</h3><p class="sub">安全のため、Googleとのつながりは1時間ほどで切れます。ボタンを押すと、たいていはそのまま戻れます。</p><div style="display:grid;gap:10px;margin-top:20px"><button class="btn full" id="reGo">Googleにつなぎ直す</button><button class="btn ghost full" id="reNo">あとで</button></div><p class="err" id="reErr" style="text-align:center"></p>');
+ $('#close').hidden=true;$('#reNo').addEventListener('click',hide);
+ $('#reGo').addEventListener('click',()=>{$('#reGo').disabled=true;auth(true,m=>{$('#reGo').disabled=false;$('#reErr').textContent=m},()=>{hide();refreshState().then(()=>toast('つなぎ直しました。もう一度操作してください')).catch(e=>toast(e.message||String(e)))})})}
 function loginScreen(msg){let e=$('#login');
  if(!e){e=document.createElement('div');e.id='login';e.style.cssText='position:fixed;inset:0;z-index:99;background:var(--bg);display:flex;flex-direction:column;align-items:center;justify-content:center;gap:18px;padding:28px;text-align:center';
   e.innerHTML='<h1 style="font-size:22px;margin:0;font-weight:500">Voice Letters</h1><p style="margin:0;color:var(--mute);font-size:14px;max-width:300px">声は、あなた自身の<br>Googleドライブに保存されます。<br><span style=\'font-size:12px\'>使った件数だけを、名前なしで数えています。</span><br><a href=\'privacy.html\' target=\'_blank\' rel=\'noopener\' style=\'font-size:12px;color:inherit\'>プライバシーポリシー</a></p><button class="btn" id="loginBtn">Googleでログイン</button><p id="loginMsg" style="margin:0;color:var(--warn);font-size:13px;min-height:1.7em"></p>';
   document.body.append(e);
   $('#loginBtn').addEventListener('click',()=>{
    if(!window.google||!google.accounts){$('#loginMsg').textContent='読み込み中です。少し待ってもう一度押してください。';return}
-   if(!tokenClient)tokenClient=google.accounts.oauth2.initTokenClient({client_id:CFG.cid,scope:CFG.scope,callback:r=>{
-    if(r.error||!r.access_token){$('#loginMsg').textContent='ログインできませんでした。もう一度お試しください。';return}
-    if(!String(r.scope||'').includes('drive.file')){$('#loginMsg').textContent='保存の許可にチェックを入れて、もう一度お試しください。';return}
-    W.tok=r.access_token;try{sessionStorage.setItem('vl-tok',JSON.stringify({t:r.access_token,e:Date.now()+(+r.expires_in-120)*1000}))}catch(e){}
-    const first=!S;$('#login').remove();if(first)webStart()}});
-   tokenClient.requestAccessToken()})}
+   auth(false,m=>{$('#loginMsg').textContent=m},()=>{const first=!S;$('#login').remove();if(first)webStart();else refreshState()})})}
  $('#loginMsg').textContent=msg||''}
 const webErr=e=>{loaded=true;if($('#login'))return;document.body.insertAdjacentHTML('beforeend',`<p class="err" style="text-align:center;padding:40px 20px">${esc(e.message||e)}</p>`)};
 const joinId=()=>{try{return sessionStorage.getItem('vl-join')||''}catch(e){return''}};
@@ -758,8 +781,11 @@ function webBoot(){const q=new URLSearchParams(location.search),k=q.get('k'),j=q
  if(IN_APP){inAppScreen();return}
  if(j){try{sessionStorage.setItem('vl-join',j)}catch(e){}history.replaceState(null,'',location.pathname)}
  const s=document.createElement('script');s.src='https://accounts.google.com/gsi/client';s.async=true;document.head.append(s);
- try{const t=JSON.parse(sessionStorage.getItem('vl-tok')||'null');if(t&&t.e>Date.now())W.tok=t.t}catch(e){}
- if(W.tok)webStart();else loginScreen(j?'家族から招待が届いています。まずログインしてください。':'')}
+ try{const t=JSON.parse(store.get('vl-tok')||'null');if(t&&t.e>Date.now())W.tok=t.t}catch(e){}
+ if(W.tok){webStart();return}
+ let c=null;try{c=JSON.parse(store.get('vl-cache')||'null')}catch(e){}
+ if(c&&c.birthday&&!j){S=c;TZ=c.tz||TZ;startIntro();loaded=true;route();reBar();return}   /* 前回の画面をそのまま出す */
+ loginScreen(j?'家族から招待が届いています。まずログインしてください。':'')}
 const call=(fn,...a)=>LIVE?new Promise((ok,ng)=>google.script.run.withSuccessHandler(ok).withFailureHandler(ng)[fn](...a))
  :WEB?W[fn](...a):new Promise((ok,ng)=>setTimeout(()=>{try{ok(D[fn](...a))}catch(e){ng(e)}},300));
 
@@ -784,7 +810,7 @@ function boot(){
  if(LIVE&&google.script.url)google.script.url.getLocation(loc=>{const p=loc.parameter||{};if(p.view==='gift'){MODE='gift';GKEY=p.k||''}load()});
  else{if(location.hash==='#gift'){MODE='gift';GKEY='demo'}load()}}
 function load(){if(MODE!=='gift')startIntro();
- (MODE==='gift'?call('giftState',GKEY).then(g=>{G=g;TZ=g.tz||TZ;const n=toName(g.name);$('#introTo').textContent=`${n}へ`;startIntro()}):call('getState').then(s=>{S=s;TZ=s.tz||TZ}))
+ (MODE==='gift'?call('giftState',GKEY).then(g=>{G=g;TZ=g.tz||TZ;const n=toName(g.name);$('#introTo').textContent=`${n}へ`;startIntro()}):call('getState').then(s=>{S=s;TZ=s.tz||TZ;saveCache()}))
  .then(()=>{loaded=true;route()}).catch(e=>{loaded=true;document.body.insertAdjacentHTML('beforeend',`<p class="err" style="text-align:center;padding:40px 20px">${esc(e.message||e)}</p>`)})}
 function route(){if(!introDone||!loaded)return;
  if(MODE==='gift'){$('#setup').hidden=true;$('#app').hidden=true;$('#gift').hidden=false;renderGift();scrollTo(0,0);return}
@@ -819,7 +845,8 @@ function fillSettings(){
  $('#sTz').innerHTML=TZS.concat(TZS.some(t=>t[0]===S.tz)?[]:[[S.tz,S.tz]]).map(([v,l])=>`<option value="${v}" ${v===S.tz?'selected':''}>${l}</option>`).join('');
  $('#sWho').value=role||'';$('#sErr').textContent='';
  $('#sPrevTx').textContent=`${toName(S.name)}が受け取る画面を見る`;
- if(WEB){$('#whHead').hidden=false;const f=$('#whForm'),o=$('#whOut');o.innerHTML='';f.innerHTML='<div class="r"><span class="v" style="text-align:left;color:var(--sub)">確認しています…</span></div>';
+ if(WEB&&!W.tok){$('#whHead').hidden=false;$('#whOut').innerHTML='';$('#whForm').innerHTML='<button class="r act" id="whRe"><span class="v">Googleにつないで表示する</span></button>';$('#whRe').addEventListener('click',needAuth)}
+ else if(WEB){$('#whHead').hidden=false;const f=$('#whForm'),o=$('#whOut');o.innerHTML='';f.innerHTML='<div class="r"><span class="v" style="text-align:left;color:var(--sub)">確認しています…</span></div>';
   W.where().then(w=>{f.innerHTML=`<div class="r"><span class="k">アカウント</span><span class="v">${esc(w.mail||'（取得できませんでした）')}</span></div><div class="r"><span class="k">フォルダ</span><span class="v">${esc(w.folder)}</span></div><a class="r go" href="${esc(w.url)}" target="_blank" rel="noopener" style="text-decoration:none"><span class="v">ドライブで開く</span></a><button class="r act" id="whChk"><span class="v">声が残っているか確かめる</span></button>`;
    $('#whChk').addEventListener('click',async()=>{o.innerHTML='<p class="foot">確かめています…</p>';
     try{const r=await W.verify();
