@@ -298,6 +298,16 @@ audio{width:100%;margin-top:12px}
 .howbox p{font-size:12px;color:var(--mute);margin:14px 0 0;text-align:center}
 .hd{fill:var(--paper);stroke:var(--ink);stroke-width:2}.hw rect,.hs{fill:var(--seal)}.hl{fill:none;stroke:var(--ink);stroke-width:2.4;stroke-linecap:round;stroke-linejoin:round}
 
+/* ---- 録音と、ボイスメモの案内 ---- */
+.recarea{text-align:center;margin-top:16px}.recarea .time{margin:2px 0 0}
+.gn{font-size:13px;color:var(--seal);font-weight:500}
+.gbig{width:54px;height:54px;border-radius:50%;background:#e74c3c;margin:22px auto 0}
+.gbig.chl{background:#e74c3c!important;box-shadow:0 0 0 4px #fff,0 0 0 7px #8a1c1c}
+.gtap{animation:gtap 1.2s infinite}@keyframes gtap{50%{transform:translateY(6px) scale(.92)}}
+.gdots{display:flex;gap:6px;justify-content:center;margin:0 0 12px}
+.gdots i{width:7px;height:7px;border-radius:50%;background:var(--line)}.gdots i.on{background:var(--btn)}
+/* ---- 招待の参加画面 ---- */
+.jtx{margin:0;color:var(--mute);font-size:14px;line-height:1.8;max-width:330px;word-break:keep-all;overflow-wrap:anywhere}
 /* ---- つなぎ直しバー ---- */
 .rebar{position:fixed;left:50%;transform:translateX(-50%);bottom:calc(16px + env(safe-area-inset-bottom));z-index:9;display:flex;gap:10px;align-items:center;white-space:nowrap;appearance:none;border:1px solid var(--line);background:var(--paper);color:var(--sub);font:13px "Zen Kaku Gothic New",sans-serif;padding:10px 16px;border-radius:999px;box-shadow:0 4px 16px rgb(0 0 0/.12);cursor:pointer}
 .rebar b{color:var(--seal);font-weight:500}.rebar:disabled{opacity:.6}
@@ -410,7 +420,7 @@ audio{width:100%;margin-top:12px}
 <section id="setup" hidden><div class="wrap"><div class="setup">
   <h1>はじめに</h1>
   <div class="form">
-    <div class="row" id="nmRow"><label for="nm">子どもの名前</label><input id="nm" maxlength="20" placeholder="例：はると"></div>
+    <div class="row" id="nmRow"><label for="nm">子どもの名前</label><input id="nm" maxlength="20" placeholder="例：みらい"></div>
     <div class="row" id="bdRow"><label for="bd">子どもの誕生日</label><input type="date" id="bd"></div>
     <p class="note" id="bdSet" hidden></p>
     <div class="row"><span class="lab">あなたは</span><div class="seg" id="roleSeg"><button type="button" data-v="パパ" aria-pressed="false">パパ</button><button type="button" data-v="ママ" aria-pressed="false">ママ</button></div><p class="note" style="margin:8px 0 0">名前はあとから設定で変えられます。</p></div>
@@ -452,7 +462,7 @@ audio{width:100%;margin-top:12px}
 <section id="p-settings" role="tabpanel" hidden><div class="wrap"><div class="set2">
   <div class="sec"><p class="t">子ども（家族みんなで共通）</p>
    <div class="grp">
-    <label class="r"><span class="k">呼び名</span><span class="v"><input id="sName" maxlength="20" placeholder="きみ"></span></label>
+    <label class="r"><span class="k">呼び名</span><span class="v"><input id="sName" maxlength="20" placeholder="例：みらい"></span></label>
     <label class="r"><span class="k">誕生日</span><span class="v"><input type="date" id="sBd"></span></label>
     <label class="r"><span class="k">標準時間</span><span class="v"><select id="sTz"></select></span></label>
    </div>
@@ -640,10 +650,11 @@ const W={tok:'',fid:'',iid:'',pub:null,pcache:null,urls:{},
  meta:l=>({id:l.id,age:l.age,author:l.author,kind:l.kind||'',createdAt:l.createdAt,seconds:l.seconds||0,hasVoice:!!l.voiceId,hasPhoto:!!l.photoId}),
  openAt(d){if(!d.birthday)return null;const[y,m,dd]=d.birthday.split('-').map(Number),u=Date.UTC(y+18,m-1,dd);return new Date(u-tzOff(u,d.tz||'Asia/Tokyo')).toISOString()},
  /* 自分の手紙と、つながっている家族の手紙を1つの一覧にする */
+ pick(d,ps){return[d,...ps].filter(x=>x.birthday).sort((a,b)=>(+b.setAt||0)-(+a.setAt||0))[0]||d},
  merge(d,ps){const own=d.letters.filter(l=>(l.root||d.root)===d.root).map(l=>({...l,root:l.root||d.root,mine:true})),shared={...d.shared};
   const others=[];ps.forEach(p=>{Object.assign(shared,p.shared);p.letters.filter(l=>(l.root||p.root)===p.root).forEach(l=>others.push({...l,root:l.root||p.root,mine:false}))});
   return{letters:own.concat(others),shared}},
- async out(d){const ps=await this.partnersOf(d),m=this.merge(d,ps),src=d.birthday?d:(ps.find(p=>p.birthday)||d);
+ async out(d){const ps=await this.partnersOf(d),m=this.merge(d,ps),src=this.pick(d,ps);
   return{name:src.name||'',birthday:src.birthday||'',tz:src.tz||'Asia/Tokyo',openAge:18,openAt:this.openAt(src),
    letters:m.letters.map(l=>({...this.meta(l),mine:l.mine})),sentAt:d.shared[this.fid]||null,partners:ps.length,joined:ps.length>0,
    waiting:[...new Set(m.letters.filter(l=>!l.mine&&!m.shared[l.root]).map(l=>l.author))],
@@ -667,6 +678,7 @@ const W={tok:'',fid:'',iid:'',pub:null,pcache:null,urls:{},
  async setSettings(s){const d=await this.load();
   if(s.birthday!==undefined){if(!/^\d{4}-\d{2}-\d{2}$/.test(String(s.birthday)))throw new Error('誕生日の形式が正しくありません');d.birthday=String(s.birthday)}
   if(s.name!==undefined)d.name=String(s.name).slice(0,20);if(s.tz!==undefined)d.tz=String(s.tz);
+  d.setAt=Date.now();   /* 子どもの設定は家族で共通：いちばん新しく保存した人の内容を全員の画面に出す */
   await this.save(d);if(s.name!==undefined)await this.title(d);return this.out(d)},
  setBirthday(s){return this.setSettings({birthday:s})},
  /* 届けるとき：自分のフォルダを、リンクを知っている人が聴けるようにする */
@@ -678,7 +690,7 @@ const W={tok:'',fid:'',iid:'',pub:null,pcache:null,urls:{},
  async peek(j){if(j===this.iid)return{self:true};try{return await this.pubGet(j)}catch(e){throw new Error('招待リンクが古いようです。相手に、設定の「家族を招待」からもう一度リンクを作ってもらってください。')}},
  async pair(j){const p=await this.peek(j);if(p.self)return{self:true};const d=await this.load(),already=d.partners.includes(j);
   if(!already)d.partners.push(j);
-  if(!d.birthday&&p.birthday){d.birthday=p.birthday;d.name=p.name||d.name;d.tz=p.tz||d.tz}
+  if(p.birthday){d.birthday=p.birthday;d.name=p.name||d.name;d.tz=p.tz||d.tz;d.setAt=0}   /* 参加した人は、招待した人の設定に合わせる */
   await this.save(d);await this.openIndex(d);if(d.name)await this.title(d);
   if(!p.partners.includes(this.iid))await this.mailPut(j);
   return{name:p.name||''}},
@@ -709,7 +721,7 @@ const W={tok:'',fid:'',iid:'',pub:null,pcache:null,urls:{},
   if(this.tok&&this.iid){base=await this.load();base.id=this.iid;ps=await this.partnersOf(base)}
   else{for(const id of ids){try{const d=await this.pubGet(id);if(!base)base=d;else ps.push(d)}catch(e){}}
    if(!base)throw new Error('この手紙は、まだ届いていません。')}
-  const m=this.merge(base,ps),src=base.birthday?base:(ps.find(p=>p.birthday)||base);
+  const m=this.merge(base,ps),src=this.pick(base,ps);
   this.pub={letters:m.letters,shared:m.shared,src};const o=this.openAt(src),opened=!!o&&new Date()>=new Date(o);
   return{name:src.name||'',tz:src.tz||'Asia/Tokyo',openAge:18,openAt:o,opened,count:m.letters.length,
    letters:opened?m.letters.map(this.meta).sort((a,b)=>a.age-b.age||a.createdAt.localeCompare(b.createdAt)):[]}},
@@ -763,7 +775,7 @@ function joinScreen(j){const clear=()=>{try{sessionStorage.removeItem('vl-join')
  W.peek(j).then(p=>{
   if(p.self){done();return}
   const nm=esc(toName(p.name));
-  e.innerHTML=`<h1 style="font-size:22px;margin:0;font-weight:500;line-height:1.6">${nm}への声の手紙に<br>参加しますか？</h1><p style="margin:0;color:var(--mute);font-size:14px;max-width:310px">同じ子どもへの手紙を、一緒に貯められます。<br>声は、それぞれのGoogleドライブに保存されます。<br>お互いの声は聴けません。</p><button class="btn" id="joinBtn">参加する</button><button class="linkbtn" id="joinNo">参加しない</button><p id="joinMsg" style="margin:0;color:var(--warn);font-size:13px;min-height:1.7em"></p>`;
+  e.innerHTML=`<h1 style="font-size:22px;margin:0;font-weight:500;line-height:1.6">${nm}への声の手紙に<br>参加しますか？</h1><p class="jtx">同じ子どもへの手紙を、<wbr>一緒に貯められます。<br>声はそれぞれの<wbr>Googleドライブに保存され、<br>お互いの声は聴けません。</p><button class="btn" id="joinBtn">参加する</button><button class="linkbtn" id="joinNo">参加しない</button><p id="joinMsg" style="margin:0;color:var(--warn);font-size:13px;min-height:1.7em"></p>`;
   $('#joinNo').addEventListener('click',done);
   $('#joinBtn').addEventListener('click',async()=>{const b=$('#joinBtn');b.disabled=true;$('#joinMsg').textContent='つないでいます…';
    try{const r=await W.pair(j);if(!r.self)toast('参加しました。招待した人の画面にも、次に開いたときに並びます');done();
@@ -980,6 +992,9 @@ $('#close').addEventListener('click',hide);
 ov.addEventListener('click',e=>{if(e.target===ov)hide()});
 
 /* ---- 声を入れる（F＝いま使っているフォーム） ---- */
+let wake=null;
+/* 録音中に画面を離れたら、そこまでの声を残して止める */
+document.addEventListener('visibilitychange',()=>{if(document.hidden&&rec&&rec.state==='recording')rec.stop()});
 let F=null,rec=null,stream=null,ac=null,raf=0,timer=0,t0=0,voice=null,secs=0,photo=null,fAge=0;
 const q=s=>F.querySelector(s);
 let editId=null;
@@ -1012,16 +1027,18 @@ function compose(root,age,edit,opened){
   <p class="to">${esc(toName(S.name))}へ</p>
   <p class="occ">${editId?'録り直し · ':late?'あとから入れる手紙 · ':''}${ageLabel(age)}の手紙</p>
   <div class="lines"><canvas class="wave"></canvas><span class="ph">ここに、想いをのこしてください</span></div>
-  <label class="btn full upl">ボイスメモ・動画を選ぶ<input type="file" class="afile"></label>
-  <button type="button" class="howbtn">入れ方を見る</button>
+  <div class="recarea"><button type="button" class="recbtn" aria-label="録音する・止める"><i></i></button><p class="time" hidden>0:00</p></div>
   <audio class="pre" controls hidden></audio>
-  <p class="sub hint"></p>
+  <p class="sub hint">丸を押して、話しかけてください</p>
+  <button type="button" class="howbtn">ボイスメモ・動画から入れる</button>
+  <input type="file" class="afile" style="position:absolute;opacity:0;width:1px;height:1px" tabindex="-1" aria-hidden="true">
   <p class="sign">${bdayD(age)}<br>${esc(role)}より</p>
  </div>
  <div class="act"></div>`;
  sealBtnBack();
- q('.howbtn').addEventListener('click',howTo);
- q('.afile').addEventListener('change',async e=>{const f=e.target.files[0];if(!f)return;stopRec(true);secs=0;
+ q('.howbtn').addEventListener('click',()=>{if(rec&&rec.state==='recording'){toast('録音を止めてから選んでください');return}memoGuide()});
+ q('.recbtn').addEventListener('click',toggleRec);
+ q('.afile').addEventListener('change',async e=>{const f=e.target.files[0];if(!f)return;stopRec(true);secs=0;q('.time').hidden=true;
   /* そのまま使える音声（m4a・mp3・wav など）以外は、声だけを取り出して使う。動画や、新しい形式のボイスメモ（.qta）もここを通る */
   if(!(/^audio\//.test(f.type)&&/\.(m4a|mp3|wav|aac|caf|ogg|webm)$/i.test(f.name))){const hint=q('.hint'),root=F;hint.textContent='声を取り出しています…';
    try{const w=await audioOnly(f);if(F!==root)return;setVoice(w);inkWave()}catch(x){if(F===root)hint.textContent='';toast('このファイルからは声を取り出せませんでした。別のファイルでお試しください')}
@@ -1030,7 +1047,7 @@ function compose(root,age,edit,opened){
 }
 function setVoice(b){voice=b;F.querySelector('.paper')?.classList.add('has');{const u=F.querySelector('.upl');if(u){u.firstChild.textContent='別のファイルを選び直す';u.classList.add('ghost')}}const p=q('.pre');p.src=URL.createObjectURL(b);p.hidden=false;
  p.onloadedmetadata=()=>{if(!secs&&isFinite(p.duration))secs=Math.round(p.duration)};
- q('.hint').textContent='聞き返して、よければ封をしてください。'}
+ q('.hint').innerHTML='聞き返して、よければ封をしてください。<br>録り直すときは、丸をもう一度押します。'}
 async function toggleRec(){
  if(rec&&rec.state==='recording'){rec.stop();return}
  if(!navigator.mediaDevices?.getUserMedia||!window.MediaRecorder){noMic();return}
@@ -1039,18 +1056,20 @@ async function toggleRec(){
  const chunks=[];rec=new MediaRecorder(stream,mime?{mimeType:mime}:{});
  rec.ondataavailable=e=>{if(e.data.size)chunks.push(e.data)};
  rec.onstop=()=>{const s=Math.round((Date.now()-t0)/1000);stopRec(false);secs=s;setVoice(new Blob(chunks,{type:rec.mimeType||mime||'audio/webm'}))};
- F.querySelector('.paper')?.classList.add('has');rec.start(250);t0=Date.now();q('.recbtn').classList.add('on');q('.hint').textContent='録音中… もう一度押すと止まります';
+ F.querySelector('.paper')?.classList.add('has');rec.start(250);t0=Date.now();q('.recbtn').classList.add('on');q('.hint').innerHTML='録音中… もう一度押すと止まります<br>（画面はつけたままで）';
+ {const p=q('.pre');p.pause();p.hidden=true;const tm=q('.time');tm.hidden=false;tm.textContent='0:00';q('.howbtn').hidden=true}
+ try{navigator.wakeLock&&navigator.wakeLock.request('screen').then(l=>{wake=l}).catch(()=>{})}catch(e){}
  timer=setInterval(()=>{const t=(Date.now()-t0)/1000;q('.time').textContent=mmss(t);if(t>=600)rec.stop()},250);
  meter(stream);
 }
-function stopRec(abort){clearInterval(timer);cancelAnimationFrame(raf);
+function stopRec(abort){clearInterval(timer);cancelAnimationFrame(raf);if(wake){try{wake.release()}catch(e){}wake=null}if(F){const h=F.querySelector('.howbtn');if(h)h.hidden=false}
  if(abort&&rec&&rec.state==='recording'){rec.onstop=null;rec.stop()}
  if(ac){ac.close().catch(()=>{});ac=null}if(stream){stream.getTracks().forEach(t=>t.stop());stream=null}
  if(F){const b=F.querySelector('.recbtn');if(b)b.classList.remove('on')}}
 /* ファイルを選んだときは、便箋に声の波形を描いておく */
 function inkWave(){const cv=q('.wave');if(!cv)return;const r=devicePixelRatio||1,W=cv.width=cv.clientWidth*r,H=cv.height=cv.clientHeight*r,g=cv.getContext('2d');g.fillStyle=getComputedStyle(cv).color;
  g.globalAlpha=.7;const n=Math.floor(W/(5*r));for(let i=0;i<n;i++){const v=Math.abs(Math.sin(i*.37)*Math.sin(i*.11+1))*.8+.12,bh=Math.max(2*r,v*H*.55);g.fillRect(i*5*r,(H-bh)/2,2*r,bh)}}
-function noMic(){stopRec(true);const r=q('.recarea'),t=q('.rectg');if(r)r.hidden=true;if(t)t.remove();toast('この端末では録音できないため、ボイスメモを選んでください')}
+function noMic(){stopRec(true);const r=q('.recarea');if(r)r.hidden=true;q('.hint').textContent='マイクが使えませんでした。ボイスメモか動画から入れてください。';toast('マイクが使えないため、ボイスメモから入れてください')}
 function meter(st){try{ac=new(window.AudioContext||window.webkitAudioContext)();const an=ac.createAnalyser();an.fftSize=1024;ac.createMediaStreamSource(st).connect(an);
  const buf=new Uint8Array(an.fftSize),cv=q('.wave'),g=cv.getContext('2d'),col=getComputedStyle(cv).color,hist=[],r=devicePixelRatio||1;
  const loop=()=>{an.getByteTimeDomainData(buf);let m=0;for(const v of buf)m=Math.max(m,Math.abs(v-128));hist.push(m/128);
@@ -1068,6 +1087,23 @@ async function audioOnly(file){
  for(let i=0;i<out.length;i++){const v=Math.max(-1,Math.min(1,out[i]));dv.setInt16(44+i*2,v<0?v*0x8000:v*0x7fff,true)}
  secs=Math.round(buf.duration);return new Blob([dv],{type:'audio/wav'})}
 /* 入れ方の説明（押したときだけ、上に重ねて出す） */
+/* ボイスメモ・動画から入れるときの案内（4ステップ） */
+function memoGuide(){const root=F,pick=()=>{hide();if(F===root)q('.afile').click()};
+ const G=[['ボイスメモで録る','iPhoneの「ボイスメモ」を開いて、赤い丸で録音します。もう一度押すと止まります。','<div class="cbar"><span>ボイスメモ</span></div><div class="cr" style="justify-content:space-between">新規録音 1<span>0:42</span></div><div class="gbig chl"></div>','calc(50% + 6px)','128px'],
+  ['「…」から「共有」を押す','録った音声を押して、右の「…」→「共有」を選びます。','<div class="cbar"><span>ボイスメモ</span></div><div class="cr" style="justify-content:space-between">新規録音 1<b class="chl" style="padding:0 10px;border-radius:999px">…</b></div><div class="cr chl">共有</div><div class="cr">複製</div><div class="cr">削除</div>','80px','92px'],
+  ['「"ファイル"に保存」を押す','出てきた一覧を下にずらして「"ファイル"に保存」→ 右上の「保存」を押します。','<div class="cbar"><span>共有</span></div><div class="cr">コピー</div><div class="cr chl">"ファイル"に保存</div><div class="cr">その他</div>','160px','92px'],
+  ['このアプリに戻って選ぶ','下のボタン →「ファイルを選択」→ いま保存した音声を押します。動画なら「写真ライブラリ」から選べます（声だけが手紙になります）。','<div class="cbar"><span>Voice Letters</span></div><div class="cr">写真ライブラリ</div><div class="cr">写真またはビデオを撮る</div><div class="cr chl">ファイルを選択</div>','130px','128px']];
+ let g=0;const draw=()=>{const x=G[g];
+  show(`<span class="gn">ステップ ${g+1} / ${G.length}</span><h3 style="margin:0">${x[0]}</h3><p class="sub" style="min-height:4.8em">${x[1]}</p>
+  <div class="cdemo" style="height:230px;margin-top:10px" aria-hidden="true"><div class="cfake">${x[2]}</div><div class="carw gtap" style="left:${x[3]};top:${x[4]}">👆</div></div>
+  <div class="gdots">${G.map((_,i)=>`<i class="${i===g?'on':''}"></i>`).join('')}</div>
+  <div style="display:flex;gap:10px"><button class="btn ghost" id="gB" style="flex:1">${g?'戻る':'閉じる'}</button><button class="btn" id="gF" style="flex:1">${g===G.length-1?'ファイルを選ぶ':'次へ'}</button></div>
+  ${g?'':'<button class="linkbtn" id="gS" style="display:block;margin:12px auto 0">もう録ってある・動画を選ぶ</button>'}`);
+  $('#close').hidden=true;
+  $('#gB').addEventListener('click',()=>{if(g){g--;draw()}else hide()});
+  $('#gF').addEventListener('click',()=>{if(g<G.length-1){g++;draw()}else pick()});
+  if($('#gS'))$('#gS').addEventListener('click',pick)};
+ draw()}
 function howTo(){const o=document.createElement('div');o.className='howov';
  const ic={mic:'<svg viewBox="0 0 48 48" aria-hidden="true"><rect x="14" y="4" width="20" height="40" rx="5" class="hd"/><g class="hw"><rect x="19" y="20" width="2" height="8"/><rect x="23" y="16" width="2" height="16"/><rect x="27" y="19" width="2" height="10"/></g></svg>',
   share:'<svg viewBox="0 0 48 48" aria-hidden="true"><path d="M24 6v20M16 13l8-8 8 8" class="hl"/><path d="M12 22v18h24V22" class="hl"/></svg>',
