@@ -992,7 +992,7 @@ $('#close').addEventListener('click',hide);
 ov.addEventListener('click',e=>{if(e.target===ov)hide()});
 
 /* ---- 声を入れる（F＝いま使っているフォーム） ---- */
-let wake=null;
+let wake=null,peak=0,metered=false;   /* metered：音の大きさを測れたときだけ「無音」を判定する */
 /* 録音中に画面を離れたら、そこまでの声を残して止める */
 document.addEventListener('visibilitychange',()=>{if(document.hidden&&rec&&rec.state==='recording')rec.stop()});
 let F=null,rec=null,stream=null,ac=null,raf=0,timer=0,t0=0,voice=null,secs=0,photo=null,fAge=0;
@@ -1051,18 +1051,23 @@ function setVoice(b){voice=b;F.querySelector('.paper')?.classList.add('has');{co
 async function toggleRec(){
  if(rec&&rec.state==='recording'){rec.stop();return}
  if(!navigator.mediaDevices?.getUserMedia||!window.MediaRecorder){noMic();return}
+ try{if(navigator.audioSession)navigator.audioSession.type='play-and-record'}catch(e){}
  try{stream=await navigator.mediaDevices.getUserMedia({audio:true})}catch(e){noMic();return}
  const mime=['audio/mp4','audio/webm;codecs=opus','audio/webm'].find(t=>MediaRecorder.isTypeSupported(t))||'';
  const chunks=[];rec=new MediaRecorder(stream,mime?{mimeType:mime}:{});
  rec.ondataavailable=e=>{if(e.data.size)chunks.push(e.data)};
- rec.onstop=()=>{const s=Math.round((Date.now()-t0)/1000);stopRec(false);secs=s;setVoice(new Blob(chunks,{type:rec.mimeType||mime||'audio/webm'}))};
- F.querySelector('.paper')?.classList.add('has');rec.start(250);t0=Date.now();q('.recbtn').classList.add('on');q('.hint').innerHTML='録音中… もう一度押すと止まります<br>（画面はつけたままで）';
+ rec.onstop=()=>{const s=Math.round((Date.now()-t0)/1000),b=new Blob(chunks,{type:rec.mimeType||mime||'audio/webm'});stopRec(false);
+  if(b.size<2000||(metered&&peak<.02)){voice=null;const pr=q('.pre');pr.hidden=true;q('.time').hidden=true;
+   q('.hint').innerHTML=b.size<2000?'声を録れませんでした。もう一度、丸を押してください。':'音が入っていないようです。マイクの許可と、<br>通話中・ほかのアプリで録音中でないかを確認してください。';return}
+  secs=s;setVoice(b);q('.hint').innerHTML=`録れました（${mmss(s)}）。▶で聞き返して、よければ封をしてください。<br>録り直すときは、丸をもう一度押します。`};
+ peak=0;metered=false;
+ F.querySelector('.paper')?.classList.add('has');rec.start();t0=Date.now();q('.recbtn').classList.add('on');q('.hint').innerHTML='録音中… もう一度押すと止まります<br>（画面はつけたままで）';
  {const p=q('.pre');p.pause();p.hidden=true;const tm=q('.time');tm.hidden=false;tm.textContent='0:00';q('.howbtn').hidden=true}
  try{navigator.wakeLock&&navigator.wakeLock.request('screen').then(l=>{wake=l}).catch(()=>{})}catch(e){}
  timer=setInterval(()=>{const t=(Date.now()-t0)/1000;q('.time').textContent=mmss(t);if(t>=600)rec.stop()},250);
  meter(stream);
 }
-function stopRec(abort){clearInterval(timer);cancelAnimationFrame(raf);if(wake){try{wake.release()}catch(e){}wake=null}if(F){const h=F.querySelector('.howbtn');if(h)h.hidden=false}
+function stopRec(abort){clearInterval(timer);cancelAnimationFrame(raf);try{if(navigator.audioSession)navigator.audioSession.type='playback'}catch(e){}if(wake){try{wake.release()}catch(e){}wake=null}if(F){const h=F.querySelector('.howbtn');if(h)h.hidden=false}
  if(abort&&rec&&rec.state==='recording'){rec.onstop=null;rec.stop()}
  if(ac){ac.close().catch(()=>{});ac=null}if(stream){stream.getTracks().forEach(t=>t.stop());stream=null}
  if(F){const b=F.querySelector('.recbtn');if(b)b.classList.remove('on')}}
@@ -1070,9 +1075,9 @@ function stopRec(abort){clearInterval(timer);cancelAnimationFrame(raf);if(wake){
 function inkWave(){const cv=q('.wave');if(!cv)return;const r=devicePixelRatio||1,W=cv.width=cv.clientWidth*r,H=cv.height=cv.clientHeight*r,g=cv.getContext('2d');g.fillStyle=getComputedStyle(cv).color;
  g.globalAlpha=.7;const n=Math.floor(W/(5*r));for(let i=0;i<n;i++){const v=Math.abs(Math.sin(i*.37)*Math.sin(i*.11+1))*.8+.12,bh=Math.max(2*r,v*H*.55);g.fillRect(i*5*r,(H-bh)/2,2*r,bh)}}
 function noMic(){stopRec(true);const r=q('.recarea');if(r)r.hidden=true;q('.hint').textContent='マイクが使えませんでした。ボイスメモか動画から入れてください。';toast('マイクが使えないため、ボイスメモから入れてください')}
-function meter(st){try{ac=new(window.AudioContext||window.webkitAudioContext)();const an=ac.createAnalyser();an.fftSize=1024;ac.createMediaStreamSource(st).connect(an);
+function meter(st){try{ac=new(window.AudioContext||window.webkitAudioContext)();const an=ac.createAnalyser();an.fftSize=1024;if(ac.state==='suspended')ac.resume().catch(()=>{});ac.createMediaStreamSource(st).connect(an);
  const buf=new Uint8Array(an.fftSize),cv=q('.wave'),g=cv.getContext('2d'),col=getComputedStyle(cv).color,hist=[],r=devicePixelRatio||1;
- const loop=()=>{an.getByteTimeDomainData(buf);let m=0;for(const v of buf)m=Math.max(m,Math.abs(v-128));hist.push(m/128);
+ const loop=()=>{an.getByteTimeDomainData(buf);let m=0;for(const v of buf)m=Math.max(m,Math.abs(v-128));hist.push(m/128);if(ac&&ac.state==='running'){metered=true;peak=Math.max(peak,m/128)}
   const W=cv.width=cv.clientWidth*r,H=cv.height=cv.clientHeight*r,n=Math.floor(W/(5*r)),h=hist.slice(-n);g.fillStyle=col;g.globalAlpha=.7;
   h.forEach((v,i)=>{const bh=Math.max(2*r,Math.min(1,v*1.6)*H*.6);g.fillRect(W-(h.length-i)*5*r,(H-bh)/2,2*r,bh)});raf=requestAnimationFrame(loop)};loop()}catch(e){}}
 /* 動画を選んだときは、声だけを取り出して小さな音声ファイルにする（映像は保存しない） */
