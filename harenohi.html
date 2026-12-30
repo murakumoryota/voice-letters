@@ -300,6 +300,7 @@ audio{width:100%;margin-top:12px}
 
 /* ---- 録音と、ボイスメモの案内 ---- */
 .recarea{text-align:center;margin-top:16px}.recarea .time{margin:2px 0 0}
+.dg{font-size:10px;color:var(--mute);opacity:.7;letter-spacing:.02em}
 .gn{font-size:13px;color:var(--seal);font-weight:500}
 .gbig{width:54px;height:54px;border-radius:50%;background:#e74c3c;margin:22px auto 0}
 .gbig.chl{background:#e74c3c!important;box-shadow:0 0 0 4px #fff,0 0 0 7px #8a1c1c}
@@ -486,6 +487,7 @@ audio{width:100%;margin-top:12px}
   <div class="sec"><p class="t">受け取る側</p>
    <div class="grp"><button class="r go" id="sPreview"><span class="v" id="sPrevTx">受け取る側の画面を見る</span></button></div></div>
   <p class="pp"><a href="privacy.html" target="_blank" rel="noopener">プライバシーポリシー</a></p>
+  <p class="pp" id="verTx" style="color:var(--mute);font-size:12px"></p>
 </div></div></section>
 </main>
 </div>
@@ -856,6 +858,7 @@ function fillSettings(){
  $('#sBd').value=S.birthday;$('#sName').value=S.name||'';
  $('#sTz').innerHTML=TZS.concat(TZS.some(t=>t[0]===S.tz)?[]:[[S.tz,S.tz]]).map(([v,l])=>`<option value="${v}" ${v===S.tz?'selected':''}>${l}</option>`).join('');
  $('#sWho').value=role||'';$('#sErr').textContent='';
+ $('#verTx').textContent='版：'+VER;
  $('#sPrevTx').textContent=`${toName(S.name)}が受け取る画面を見る`;
  if(WEB&&!W.tok){$('#whHead').hidden=false;$('#whOut').innerHTML='';$('#whForm').innerHTML='<button class="r act" id="whRe"><span class="v">Googleにつないで表示する</span></button>';$('#whRe').addEventListener('click',needAuth)}
  else if(WEB){$('#whHead').hidden=false;const f=$('#whForm'),o=$('#whOut');o.innerHTML='';f.innerHTML='<div class="r"><span class="v" style="text-align:left;color:var(--sub)">確認しています…</span></div>';
@@ -992,6 +995,16 @@ $('#close').addEventListener('click',hide);
 ov.addEventListener('click',e=>{if(e.target===ov)hide()});
 
 /* ---- 声を入れる（F＝いま使っているフォーム） ---- */
+/* ---- 自動で最新版にする ----
+   スマホは古い画面を開いたままにしがちなので、開いたとき・戻ってきたときに最新版かを確かめ、古ければ読み込み直す（録音や入力の途中では行わない） */
+const VER='2026-12-30e';
+async function verCheck(){if(!WEB||!navigator.onLine)return;
+ try{const t=await(await fetch(location.pathname+'?v='+Date.now(),{cache:'no-store'})).text(),m=t.match(/const VER='([^']+)'/);
+  if(!m||m[1]===VER)return;
+  if((rec&&rec.state==='recording')||voice||!ov.hidden)return;
+  let n=0;try{n=+sessionStorage.getItem('vl-rl')||0;sessionStorage.setItem('vl-rl',n+1)}catch(e){}
+  if(n<2)location.replace(location.pathname+location.search+(location.search?'&':'?')+'r='+Date.now()+location.hash)}catch(e){}}
+document.addEventListener('visibilitychange',()=>{if(!document.hidden)verCheck()});setTimeout(verCheck,1500);
 let wake=null,peak=0,metered=false,lastPeak=0;   /* metered：音の大きさを測れたときだけ「無音」を判定する */
 /* 録音中に画面を離れたら、そこまでの声を残して止める */
 document.addEventListener('visibilitychange',()=>{if(document.hidden&&rec&&rec.state==='recording')rec.stop()});
@@ -1048,29 +1061,53 @@ function compose(root,age,edit,opened){
 function setVoice(b){voice=b;F.querySelector('.paper')?.classList.add('has');{const u=F.querySelector('.upl');if(u){u.firstChild.textContent='別のファイルを選び直す';u.classList.add('ghost')}}const p=q('.pre');p.src=URL.createObjectURL(b);p.hidden=false;
  p.onloadedmetadata=()=>{if(!secs&&isFinite(p.duration))secs=Math.round(p.duration)};
  q('.hint').innerHTML='聞き返して、よければ封をしてください。<br>録り直すときは、丸をもう一度押します。'}
+/* ---- 録音 ----
+   iPhoneは、ブラウザ標準の録音機能（MediaRecorder）が作るファイルを再生できないことがある。
+   そこで、マイクの音を自分で直接受け取り（pcm）、確実に鳴る形（WAV）に組み立てる。標準の録音機能は予備として同時に動かす。
+   音を受け取る装置（AudioContext）は、iPhoneではボタンを押した瞬間に作らないと動かないので、マイクの許可を待つ前に作る */
+let pcm=null,diag='';
+function wavBlob(parts,n,sr){const dv=new DataView(new ArrayBuffer(44+n*2)),W=(o,t)=>[...t].forEach((c,k)=>dv.setUint8(o+k,c.charCodeAt(0)));
+ W(0,'RIFF');dv.setUint32(4,36+n*2,true);W(8,'WAVEfmt ');dv.setUint32(16,16,true);dv.setUint16(20,1,true);dv.setUint16(22,1,true);dv.setUint32(24,sr,true);dv.setUint32(28,sr*2,true);dv.setUint16(32,2,true);dv.setUint16(34,16,true);W(36,'data');dv.setUint32(40,n*2,true);
+ let o=44;for(const a of parts)for(let k=0;k<a.length;k++,o+=2)dv.setInt16(o,a[k],true);return new Blob([dv],{type:'audio/wav'})}
 async function toggleRec(){
  if(rec&&rec.state==='recording'){rec.stop();return}
- if(!navigator.mediaDevices?.getUserMedia||!window.MediaRecorder){noMic();return}
+ if(!navigator.mediaDevices?.getUserMedia){noMic();return}
+ const AC=window.AudioContext||window.webkitAudioContext;let ctx=null;
+ try{ctx=new AC();ctx.resume().catch(()=>{})}catch(e){ctx=null}          /* ← 押した瞬間に作る */
  try{if(navigator.audioSession)navigator.audioSession.type='play-and-record'}catch(e){}
- try{stream=await navigator.mediaDevices.getUserMedia({audio:true})}catch(e){noMic();return}
- const mime=['audio/mp4','audio/webm;codecs=opus','audio/webm'].find(t=>MediaRecorder.isTypeSupported(t))||'';
- const chunks=[];rec=new MediaRecorder(stream,mime?{mimeType:mime}:{});
- rec.ondataavailable=e=>{if(e.data.size)chunks.push(e.data)};
- rec.onstop=async()=>{const s=Math.round((Date.now()-t0)/1000),mt=String(rec.mimeType||mime||'audio/webm').split(';')[0],raw=new Blob(chunks,{type:mt}),root=F;stopRec(false);
-  const fail=m=>{voice=null;q('.pre').hidden=true;q('.time').hidden=true;q('.hint').innerHTML=m};
-  if(raw.size<2000){fail('声を録れませんでした。もう一度、丸を押してください。');return}
-  /* iPhoneは録ったままの形だと再生できないことがあるので、ボイスメモを入れるときと同じ方法で、確実に鳴る形（WAV）に作り直す */
-  q('.hint').textContent='仕上げています…';let b=raw,lv=-1;
-  try{b=await audioOnly(raw);lv=lastPeak}catch(e){b=raw}
+ try{stream=await navigator.mediaDevices.getUserMedia({audio:true})}catch(e){if(ctx)ctx.close().catch(()=>{});noMic();return}
+ const root=F,P=pcm={parts:[],n:0,frames:0,peak:0,sr:0,hist:[]};ac=ctx;
+ if(ctx)try{if(ctx.state==='suspended')ctx.resume().catch(()=>{});
+  const src=ctx.createMediaStreamSource(stream),proc=ctx.createScriptProcessor(4096,1,1),mute=ctx.createGain();mute.gain.value=0;
+  const dec=ctx.sampleRate>=44100?2:1;P.sr=Math.round(ctx.sampleRate/dec);
+  proc.onaudioprocess=e=>{const d=e.inputBuffer.getChannelData(0),out=new Int16Array(Math.floor(d.length/dec));let m=0;
+   for(let k=0;k<out.length;k++){let v=dec===2?(d[k*2]+d[k*2+1])/2:d[k];const a=v<0?-v:v;if(a>m)m=a;if(v>1)v=1;else if(v<-1)v=-1;out[k]=v<0?v*0x8000:v*0x7fff}
+   P.parts.push(out);P.n+=out.length;P.frames++;if(m>P.peak)P.peak=m;P.hist.push(m)};
+  src.connect(proc);proc.connect(mute);mute.connect(ctx.destination);P.node=proc}catch(e){}
+ /* 予備：標準の録音機能 */
+ const chunks=[];let mr=null,mime='';
+ try{if(window.MediaRecorder){mime=['audio/mp4','audio/webm;codecs=opus','audio/webm'].find(t=>MediaRecorder.isTypeSupported(t))||'';mr=new MediaRecorder(stream,mime?{mimeType:mime}:{});mr.ondataavailable=e=>{if(e.data.size)chunks.push(e.data)};mr.start()}}catch(e){mr=null}
+ const finish=async()=>{const sec=Math.round((Date.now()-t0)/1000);
+  const raw=await new Promise(ok=>{if(!mr||mr.state==='inactive'){ok(null);return}mr.onstop=()=>ok(new Blob(chunks,{type:String(mr.mimeType||mime||'audio/webm').split(';')[0]}));try{mr.stop()}catch(e){ok(null)}setTimeout(()=>ok(null),3000)});
+  if(P.node)P.node.onaudioprocess=null;stopRec(false);if(F!==root)return;
+  const fail=m=>{voice=null;q('.pre').hidden=true;q('.time').hidden=true;q('.hint').innerHTML=m+`<br><small class="dg">${diag}</small>`};
+  diag=`[P${P.frames} ${P.sr} ${P.peak.toFixed(3)}｜M${raw?Math.round(raw.size/1024):'-'}]`;
+  q('.hint').textContent='仕上げています…';let b=null,lv=-1;
+  if(P.frames>2&&P.n>P.sr*.3){b=wavBlob(P.parts,P.n,P.sr);lv=P.peak;diag+='P'}
+  else if(raw&&raw.size>2000){try{b=await audioOnly(raw);lv=lastPeak;diag+='M'}catch(e){diag+='x'}}
   if(F!==root)return;
-  if(lv>=0&&lv<.01){fail('音が入っていませんでした。マイクの許可と、通話中・<br>ほかのアプリで録音中でないかを確認してください。');return}
-  secs=s;setVoice(b);q('.hint').innerHTML=`録れました（${mmss(s)}）。▶で聞き返して、よければ封をしてください。<br>録り直すときは、丸をもう一度押します。`};
- peak=0;metered=false;
- F.querySelector('.paper')?.classList.add('has');rec.start();t0=Date.now();q('.recbtn').classList.add('on');q('.hint').innerHTML='録音中… もう一度押すと止まります<br>（画面はつけたままで）';
+  if(!b){fail('声を録れませんでした。「ボイスメモ・動画から入れる」をお試しください。');return}
+  if(lv<.01){fail('音が入っていませんでした。マイクの許可と、通話中・<br>ほかのアプリで録音中でないかを確認してください。');return}
+  secs=sec;setVoice(b);q('.hint').innerHTML=`録れました（${mmss(sec)}）。▶で聞き返して、よければ封をしてください。<br>録り直すときは、丸をもう一度押します。<br><small class="dg">${diag}</small>`};
+ rec={state:'recording',onstop:1,stop(){if(this.state!=='recording')return;this.state='inactive';if(this.onstop)finish();else{try{mr&&mr.state!=='inactive'&&mr.stop()}catch(e){}}}};
+ F.querySelector('.paper')?.classList.add('has');t0=Date.now();q('.recbtn').classList.add('on');q('.hint').innerHTML='録音中… もう一度押すと止まります<br>（画面はつけたままで）';
  {const p=q('.pre');p.pause();p.hidden=true;const tm=q('.time');tm.hidden=false;tm.textContent='0:00';q('.howbtn').hidden=true}
  try{navigator.wakeLock&&navigator.wakeLock.request('screen').then(l=>{wake=l}).catch(()=>{})}catch(e){}
  timer=setInterval(()=>{const t=(Date.now()-t0)/1000;q('.time').textContent=mmss(t);if(t>=600)rec.stop()},250);
- meter(stream);
+ /* 波形：実際に受け取った音の大きさを描く */
+ const cv=q('.wave'),g=cv.getContext('2d'),col=getComputedStyle(cv).color,r=devicePixelRatio||1;
+ const loop=()=>{if(F!==root||!rec||rec.state!=='recording')return;const W=cv.width=cv.clientWidth*r,H=cv.height=cv.clientHeight*r,n=Math.floor(W/(5*r)),h=P.hist.slice(-n);g.fillStyle=col;g.globalAlpha=.7;
+  h.forEach((v,k)=>{const bh=Math.max(2*r,Math.min(1,v*2.5)*H*.6);g.fillRect(W-(h.length-k)*5*r,(H-bh)/2,2*r,bh)});raf=requestAnimationFrame(loop)};loop();
 }
 function stopRec(abort){clearInterval(timer);cancelAnimationFrame(raf);try{if(navigator.audioSession)navigator.audioSession.type='playback'}catch(e){}if(wake){try{wake.release()}catch(e){}wake=null}if(F){const h=F.querySelector('.howbtn');if(h)h.hidden=false}
  if(abort&&rec&&rec.state==='recording'){rec.onstop=null;rec.stop()}
@@ -1080,11 +1117,6 @@ function stopRec(abort){clearInterval(timer);cancelAnimationFrame(raf);try{if(na
 function inkWave(){const cv=q('.wave');if(!cv)return;const r=devicePixelRatio||1,W=cv.width=cv.clientWidth*r,H=cv.height=cv.clientHeight*r,g=cv.getContext('2d');g.fillStyle=getComputedStyle(cv).color;
  g.globalAlpha=.7;const n=Math.floor(W/(5*r));for(let i=0;i<n;i++){const v=Math.abs(Math.sin(i*.37)*Math.sin(i*.11+1))*.8+.12,bh=Math.max(2*r,v*H*.55);g.fillRect(i*5*r,(H-bh)/2,2*r,bh)}}
 function noMic(){stopRec(true);const r=q('.recarea');if(r)r.hidden=true;q('.hint').textContent='マイクが使えませんでした。ボイスメモか動画から入れてください。';toast('マイクが使えないため、ボイスメモから入れてください')}
-function meter(st){try{ac=new(window.AudioContext||window.webkitAudioContext)();const an=ac.createAnalyser();an.fftSize=1024;if(ac.state==='suspended')ac.resume().catch(()=>{});ac.createMediaStreamSource(st).connect(an);
- const buf=new Uint8Array(an.fftSize),cv=q('.wave'),g=cv.getContext('2d'),col=getComputedStyle(cv).color,hist=[],r=devicePixelRatio||1;
- const loop=()=>{an.getByteTimeDomainData(buf);let m=0;for(const v of buf)m=Math.max(m,Math.abs(v-128));hist.push(m/128);if(ac&&ac.state==='running'){metered=true;peak=Math.max(peak,m/128)}
-  const W=cv.width=cv.clientWidth*r,H=cv.height=cv.clientHeight*r,n=Math.floor(W/(5*r)),h=hist.slice(-n);g.fillStyle=col;g.globalAlpha=.7;
-  h.forEach((v,i)=>{const bh=Math.max(2*r,Math.min(1,v*1.6)*H*.6);g.fillRect(W-(h.length-i)*5*r,(H-bh)/2,2*r,bh)});raf=requestAnimationFrame(loop)};loop()}catch(e){}}
 /* 動画を選んだときは、声だけを取り出して小さな音声ファイルにする（映像は保存しない） */
 async function audioOnly(file){
  if(file.size>400*1024*1024)throw new Error('big');
