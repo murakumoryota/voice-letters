@@ -992,7 +992,7 @@ $('#close').addEventListener('click',hide);
 ov.addEventListener('click',e=>{if(e.target===ov)hide()});
 
 /* ---- 声を入れる（F＝いま使っているフォーム） ---- */
-let wake=null,peak=0,metered=false;   /* metered：音の大きさを測れたときだけ「無音」を判定する */
+let wake=null,peak=0,metered=false,lastPeak=0;   /* metered：音の大きさを測れたときだけ「無音」を判定する */
 /* 録音中に画面を離れたら、そこまでの声を残して止める */
 document.addEventListener('visibilitychange',()=>{if(document.hidden&&rec&&rec.state==='recording')rec.stop()});
 let F=null,rec=null,stream=null,ac=null,raf=0,timer=0,t0=0,voice=null,secs=0,photo=null,fAge=0;
@@ -1056,9 +1056,14 @@ async function toggleRec(){
  const mime=['audio/mp4','audio/webm;codecs=opus','audio/webm'].find(t=>MediaRecorder.isTypeSupported(t))||'';
  const chunks=[];rec=new MediaRecorder(stream,mime?{mimeType:mime}:{});
  rec.ondataavailable=e=>{if(e.data.size)chunks.push(e.data)};
- rec.onstop=()=>{const s=Math.round((Date.now()-t0)/1000),b=new Blob(chunks,{type:rec.mimeType||mime||'audio/webm'});stopRec(false);
-  if(b.size<2000||(metered&&peak<.02)){voice=null;const pr=q('.pre');pr.hidden=true;q('.time').hidden=true;
-   q('.hint').innerHTML=b.size<2000?'声を録れませんでした。もう一度、丸を押してください。':'音が入っていないようです。マイクの許可と、<br>通話中・ほかのアプリで録音中でないかを確認してください。';return}
+ rec.onstop=async()=>{const s=Math.round((Date.now()-t0)/1000),mt=String(rec.mimeType||mime||'audio/webm').split(';')[0],raw=new Blob(chunks,{type:mt}),root=F;stopRec(false);
+  const fail=m=>{voice=null;q('.pre').hidden=true;q('.time').hidden=true;q('.hint').innerHTML=m};
+  if(raw.size<2000){fail('声を録れませんでした。もう一度、丸を押してください。');return}
+  /* iPhoneは録ったままの形だと再生できないことがあるので、ボイスメモを入れるときと同じ方法で、確実に鳴る形（WAV）に作り直す */
+  q('.hint').textContent='仕上げています…';let b=raw,lv=-1;
+  try{b=await audioOnly(raw);lv=lastPeak}catch(e){b=raw}
+  if(F!==root)return;
+  if(lv>=0&&lv<.01){fail('音が入っていませんでした。マイクの許可と、通話中・<br>ほかのアプリで録音中でないかを確認してください。');return}
   secs=s;setVoice(b);q('.hint').innerHTML=`録れました（${mmss(s)}）。▶で聞き返して、よければ封をしてください。<br>録り直すときは、丸をもう一度押します。`};
  peak=0;metered=false;
  F.querySelector('.paper')?.classList.add('has');rec.start();t0=Date.now();q('.recbtn').classList.add('on');q('.hint').innerHTML='録音中… もう一度押すと止まります<br>（画面はつけたままで）';
@@ -1090,6 +1095,7 @@ async function audioOnly(file){
  const dv=new DataView(new ArrayBuffer(44+out.length*2)),W=(o,t)=>[...t].forEach((c,i)=>dv.setUint8(o+i,c.charCodeAt(0)));
  W(0,'RIFF');dv.setUint32(4,36+out.length*2,true);W(8,'WAVEfmt ');dv.setUint32(16,16,true);dv.setUint16(20,1,true);dv.setUint16(22,1,true);dv.setUint32(24,SR,true);dv.setUint32(28,SR*2,true);dv.setUint16(32,2,true);dv.setUint16(34,16,true);W(36,'data');dv.setUint32(40,out.length*2,true);
  for(let i=0;i<out.length;i++){const v=Math.max(-1,Math.min(1,out[i]));dv.setInt16(44+i*2,v<0?v*0x8000:v*0x7fff,true)}
+ {let m=0;for(let i=0;i<out.length;i+=7){const v=Math.abs(out[i]);if(v>m)m=v}lastPeak=m}
  secs=Math.round(buf.duration);return new Blob([dv],{type:'audio/wav'})}
 /* 入れ方の説明（押したときだけ、上に重ねて出す） */
 /* ボイスメモ・動画から入れるときの案内（4ステップ） */
