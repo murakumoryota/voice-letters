@@ -653,8 +653,8 @@ const W={tok:'',fid:'',iid:'',pub:null,pcache:null,urls:{},
  openAt(d){if(!d.birthday)return null;const[y,m,dd]=d.birthday.split('-').map(Number),u=Date.UTC(y+18,m-1,dd);return new Date(u-tzOff(u,d.tz||'Asia/Tokyo')).toISOString()},
  /* 自分の手紙と、つながっている家族の手紙を1つの一覧にする */
  pick(d,ps){return[d,...ps].filter(x=>x.birthday).sort((a,b)=>(+b.setAt||0)-(+a.setAt||0))[0]||d},
- merge(d,ps){const own=d.letters.filter(l=>(l.root||d.root)===d.root).map(l=>({...l,root:l.root||d.root,mine:true})),shared={...d.shared};
-  const others=[];ps.forEach(p=>{Object.assign(shared,p.shared);p.letters.filter(l=>(l.root||p.root)===p.root).forEach(l=>others.push({...l,root:l.root||p.root,mine:false}))});
+ merge(d,ps){const own=d.letters.filter(l=>!l.gone&&(l.root||d.root)===d.root).map(l=>({...l,root:l.root||d.root,mine:true})),shared={...d.shared};
+  const others=[];ps.forEach(p=>{Object.assign(shared,p.shared);p.letters.filter(l=>!l.gone&&(l.root||p.root)===p.root).forEach(l=>others.push({...l,root:l.root||p.root,mine:false}))});
   return{letters:own.concat(others),shared}},
  async out(d){const ps=await this.partnersOf(d),m=this.merge(d,ps),src=this.pick(d,ps);
   return{name:src.name||'',birthday:src.birthday||'',tz:src.tz||'Asia/Tokyo',openAge:18,openAt:this.openAt(src),
@@ -670,13 +670,28 @@ const W={tok:'',fid:'',iid:'',pub:null,pcache:null,urls:{},
  /* 保存先（どのアカウントの、どのフォルダか）と、声のファイルが本当に残っているかの確認 */
  async where(){let mail='';try{mail=((await this.api('drive/v3/about?fields='+encodeURIComponent('user(emailAddress)'))).user||{}).emailAddress||''}catch(e){}
   return{mail,folder:this.fname||CFG.folder,url:'https://drive.google.com/drive/folders/'+this.fid}},
- async verify(){const d=await this.load(),mine=d.letters.filter(l=>(l.root||d.root)===d.root),bad=[],ps=await this.partnersOf(d);
-  for(const l of mine){let ok=false;try{const f=await this.api('drive/v3/files/'+l.voiceId+'?fields=id,size,trashed');ok=!f.trashed&&+f.size>0}catch(e){if(!this.tok)throw e}
+ async verify(){const d=await this.load();try{await this.sync(d)}catch(e){}const mine=d.letters.filter(l=>!l.gone&&(l.root||d.root)===d.root),bad=[],ps=await this.partnersOf(d);
+  for(const l of mine){let ok=false;try{const f=await this.api('drive/v3/files/'+l.voiceId+'?fields=id,size,trashed');ok=!f.trashed&&+f.size>0;if(ok&&l.folderId){const g=await this.api('drive/v3/files/'+l.folderId+'?fields=trashed');ok=!g.trashed}}catch(e){if(!this.tok)throw e}
    if(!ok)bad.push(l.age)}
   return{total:mine.length,others:this.merge(d,ps).letters.length-mine.length,bad}},
  saveWho(){return this.json('drive/v3/files/'+this.fid,'PATCH',{appProperties:{who:role||'',kind:kind||''}}).catch(()=>{})},
  async title(d){try{await this.json('drive/v3/files/'+this.iid,'PATCH',{name:(d.name||'きみ')+'へのvoice letter',appProperties:{vl:'index'}})}catch(e){}},
- async getState(){return this.out(await this.load())},
+ async getState(){const d=await this.load();try{await this.sync(d)}catch(e){}return this.out(d)},
+ /* ---- ドライブの実物と合わせる ----
+    封をした表示にするのは「フォルダがあり、中に声のファイルがある」手紙だけ。
+    ドライブでフォルダや声を消した（ゴミ箱に入れた）手紙は、封をしていない表示に戻す。
+    一覧からは消さずに印（gone）を付けるだけなので、ゴミ箱から戻せば、また封をした表示に戻る。
+    通信の失敗などで「あるか分からない」ときは、何も変えない */
+ async alive(id){const r=await fetch(GA+'drive/v3/files/'+id+'?fields=id,trashed',{headers:{Authorization:'Bearer '+this.tok}});
+  if(r.status===404)return false;if(!r.ok)throw new Error('unknown');return!(await r.json()).trashed},
+ async sync(d){if(!this.tok)return;const mine=d.letters.filter(l=>(l.root||d.root)===d.root&&l.voiceId);if(!mine.length)return;
+  const live=new Set();let pt='';
+  do{const r=await this.api('drive/v3/files?q='+encodeURIComponent('trashed=false')+'&fields='+encodeURIComponent('nextPageToken,files(id)')+'&pageSize=1000'+(pt?'&pageToken='+encodeURIComponent(pt):''));(r.files||[]).forEach(f=>live.add(f.id));pt=r.nextPageToken||''}while(pt);
+  let ch=false;
+  for(const l of mine){let ok=live.has(l.voiceId)&&(!l.folderId||live.has(l.folderId));
+   if(!ok)ok=await this.alive(l.voiceId)&&(!l.folderId||await this.alive(l.folderId));   /* 一覧に無いときは、1件ずつ確かめ直す */
+   if(ok&&l.gone){delete l.gone;ch=true}else if(!ok&&!l.gone){l.gone=new Date().toISOString();ch=true}}
+  if(ch)await this.save(d)},
  async setSettings(s){const d=await this.load();
   if(s.birthday!==undefined){if(!/^\d{4}-\d{2}-\d{2}$/.test(String(s.birthday)))throw new Error('誕生日の形式が正しくありません');d.birthday=String(s.birthday)}
   if(s.name!==undefined)d.name=String(s.name).slice(0,20);if(s.tz!==undefined)d.tz=String(s.tz);
@@ -700,13 +715,19 @@ const W={tok:'',fid:'',iid:'',pub:null,pcache:null,urls:{},
   const age=Number(p.age),author=String(p.author||'').slice(0,20)||'だれか',t=parts(new Date()),pad=n=>String(n).padStart(2,'0');
   const sub=(await this.json('drive/v3/files?fields=id','POST',{name:`${age}歳 - ${author} - ${t.year}-${pad(t.month)}-${pad(t.day)}`,mimeType:'application/vnd.google-apps.folder',parents:[this.fid]})).id;
   const l={id:(crypto.randomUUID?crypto.randomUUID():'l'+Date.now()+Math.random().toString(36).slice(2)),age,author,seconds:Number(p.seconds)||0,createdAt:new Date().toISOString(),folderId:sub,root:this.fid,kind:p.kind==='mama'||p.kind==='papa'?p.kind:''};
+  let d2;
+  try{
   if(p.voice)l.voiceId=await this.put(p.voice,'voice',sub);
   if(p.photo)l.photoId=await this.put(p.photo,'photo',sub);
-  const d2=await this.load();d2.letters.push(l);
+  d2=await this.load();d2.letters=d2.letters.filter(x=>!(x.gone&&Number(x.age)===age&&(x.root||d2.root)===d2.root));d2.letters.push(l);
   /* 2年目：手紙が、300日以上あけて入っていたら1回だけ数える */
   const ts=d2.letters.map(x=>+new Date(x.createdAt)),y2=!d2.c2&&Math.max(...ts)-Math.min(...ts)>=300*864e5;if(y2)d2.c2=new Date().toISOString();
-  await this.save(d2);ping('seal');if(y2)ping('year2');return this.out(d2)},
+  await this.save(d2);ping('seal');if(y2)ping('year2');
+  }catch(e){   /* 途中で失敗：一覧に載らない「迷子フォルダ」を残さない */
+   if(this.tok)await this.json('drive/v3/files/'+sub,'PATCH',{trashed:true}).catch(()=>{});throw e}
+  return this.out(d2)},
  async replaceVoice(id,p){let d=await this.load(),l=d.letters.find(x=>x.id===id);if(!l)throw new Error('録り直せるのは、入れた本人だけです');
+  try{const f=await this.api('drive/v3/files/'+l.folderId+'?fields=trashed');if(f.trashed)await this.json('drive/v3/files/'+l.folderId,'PATCH',{trashed:false})}catch(e){if(!this.tok)throw e}
   const old=l.voiceId,nid=await this.put(p.voice,'voice',l.folderId);
   d=await this.load();l=d.letters.find(x=>x.id===id);l.voiceId=nid;l.seconds=Number(p.seconds)||0;l.updatedAt=new Date().toISOString();await this.save(d);
   if(old)this.json('drive/v3/files/'+old,'PATCH',{trashed:true}).catch(()=>{});return this.out(d)},
@@ -997,7 +1018,7 @@ ov.addEventListener('click',e=>{if(e.target===ov)hide()});
 /* ---- 声を入れる（F＝いま使っているフォーム） ---- */
 /* ---- 自動で最新版にする ----
    スマホは古い画面を開いたままにしがちなので、開いたとき・戻ってきたときに最新版かを確かめ、古ければ読み込み直す（録音や入力の途中では行わない） */
-const VER='2026-12-30e';
+const VER='2026-12-30g';
 async function verCheck(){if(!WEB||!navigator.onLine)return;
  try{const t=await(await fetch(location.pathname+'?v='+Date.now(),{cache:'no-store'})).text(),m=t.match(/const VER='([^']+)'/);
   if(!m||m[1]===VER)return;
@@ -1090,7 +1111,7 @@ async function toggleRec(){
  const finish=async()=>{const sec=Math.round((Date.now()-t0)/1000);
   const raw=await new Promise(ok=>{if(!mr||mr.state==='inactive'){ok(null);return}mr.onstop=()=>ok(new Blob(chunks,{type:String(mr.mimeType||mime||'audio/webm').split(';')[0]}));try{mr.stop()}catch(e){ok(null)}setTimeout(()=>ok(null),3000)});
   if(P.node)P.node.onaudioprocess=null;stopRec(false);if(F!==root)return;
-  const fail=m=>{voice=null;q('.pre').hidden=true;q('.time').hidden=true;q('.hint').innerHTML=m+`<br><small class="dg">${diag}</small>`};
+  const fail=m=>{voice=null;q('.pre').hidden=true;q('.time').hidden=true;q('.hint').innerHTML=m};
   diag=`[P${P.frames} ${P.sr} ${P.peak.toFixed(3)}｜M${raw?Math.round(raw.size/1024):'-'}]`;
   q('.hint').textContent='仕上げています…';let b=null,lv=-1;
   if(P.frames>2&&P.n>P.sr*.3){b=wavBlob(P.parts,P.n,P.sr);lv=P.peak;diag+='P'}
@@ -1098,7 +1119,7 @@ async function toggleRec(){
   if(F!==root)return;
   if(!b){fail('声を録れませんでした。「ボイスメモ・動画から入れる」をお試しください。');return}
   if(lv<.01){fail('音が入っていませんでした。マイクの許可と、通話中・<br>ほかのアプリで録音中でないかを確認してください。');return}
-  secs=sec;setVoice(b);q('.hint').innerHTML=`録れました（${mmss(sec)}）。▶で聞き返して、よければ封をしてください。<br>録り直すときは、丸をもう一度押します。<br><small class="dg">${diag}</small>`};
+  secs=sec;setVoice(b);q('.hint').innerHTML=`録れました（${mmss(sec)}）。▶で聞き返して、よければ封をしてください。<br>録り直すときは、丸をもう一度押します。`};
  rec={state:'recording',onstop:1,stop(){if(this.state!=='recording')return;this.state='inactive';if(this.onstop)finish();else{try{mr&&mr.state!=='inactive'&&mr.stop()}catch(e){}}}};
  F.querySelector('.paper')?.classList.add('has');t0=Date.now();q('.recbtn').classList.add('on');q('.hint').innerHTML='録音中… もう一度押すと止まります<br>（画面はつけたままで）';
  {const p=q('.pre');p.pause();p.hidden=true;const tm=q('.time');tm.hidden=false;tm.textContent='0:00';q('.howbtn').hidden=true}
